@@ -114,8 +114,20 @@ function reusable(prev, d) {
 
 // ----- Exécution n8n -----
 
-async function main(ctx, tokenJson, apiKey, supa) {
-    const http = opts => ctx.helpers.httpRequest(Object.assign({ json: true, timeout: 60000 }, opts));
+// Budget de temps : n8n cloud coupe un nœud Code au bout de 60 s, sans rien
+// écrire. Passé le budget, on ne lance plus de lecture de détail ni de page de
+// propriétaires : le fichier est écrit avec ce qui est lu, le reste est repris
+// au passage suivant (incident du 20/11/2026 : 8 jours de retard à rattraper,
+// API AnalyzTech lente). Chaque requête est bornée à 15 s pour que le budget
+// tienne même quand l'API traîne.
+const BUDGET_MS = 35000;
+const REQUEST_TIMEOUT_MS = 15000;
+
+async function main(ctx, tokenJson, apiKey, supa, opts) {
+    const o = Object.assign({ budgetMs: BUDGET_MS, now: () => Date.now() }, opts);
+    const deadline = o.now() + o.budgetMs;
+    const late = () => o.now() >= deadline;
+    const http = opts => ctx.helpers.httpRequest(Object.assign({ json: true, timeout: REQUEST_TIMEOUT_MS }, opts));
     const token = tokenJson.token || tokenJson.accessToken || tokenJson.access_token;
     if (!token || !apiKey) return [{ json: { _diag: { error: 'pas de jeton ou de clé', token: !!token, apiKey: !!apiKey } } }];
     const at = { 'x-api-key': apiKey, Authorization: 'Bearer ' + token };
@@ -139,13 +151,17 @@ async function main(ctx, tokenJson, apiKey, supa) {
     } catch (e) { previousError = e.message; }
     const prevById = new Map(previous.map(r => [r.DeliverableId, r]));
 
-    // 3. E-mails : lanceur (users/{id}), sinon propriétaire du projet.
+    // 3. E-mails : lanceur (users/{id}), sinon propriétaire du projet. Budget
+    // dépassé : le livrable est reporté (pas classé sans e-mail, ce qui le
+    // jugerait sur l'attribution par erreur).
     const emails = new Map(); // deliverableId → email
     const userCache = new Map();
     const needOwner = new Set();
+    const deferred = new Set();
     for (const d of done) {
         const prev = prevById.get(d.id);
         if (prev && prev.UserEmail) { emails.set(d.id, prev.UserEmail); continue; }
+        if (late()) { deferred.add(d.id); continue; }
         if (d.createdByUserId) {
             if (!userCache.has(d.createdByUserId)) {
                 try {
@@ -160,7 +176,7 @@ async function main(ctx, tokenJson, apiKey, supa) {
     if (needOwner.size) {
         const owners = new Map();
         for (const type of ['REPORT', 'PROJECT']) {
-            for (let page = 1; page <= 200 && owners.size < needOwner.size; page++) {
+            for (let page = 1; page <= 200 && owners.size < needOwner.size && !late(); page++) {
                 let r;
                 try { r = await http({ url: `${API}/admin/projects-by-type?type=${type}&page=${page}&limit=100`, headers: at }); }
                 catch (e) { break; }
@@ -178,10 +194,10 @@ async function main(ctx, tokenJson, apiKey, supa) {
     // 4. Détail (avis) des livrables nouveaux ou modifiés, 5 à la fois. La
     // ligne est calculée dès réception et le détail (~160 KB) aussitôt
     // abandonné : jamais plus de 5 détails en mémoire (n8n cloud est serré).
-    const scoped = done.filter(d => inScope(d, emails.get(d.id)));
+    const scoped = done.filter(d => !deferred.has(d.id) && inScope(d, emails.get(d.id)));
     const toFetch = scoped.filter(d => d.status === 'COMPLETED' && !reusable(prevById.get(d.id), d));
     const fresh = new Map(); // deliverableId → ligne calculée
-    for (let i = 0; i < toFetch.length; i += 5) {
+    for (let i = 0; i < toFetch.length && !late(); i += 5) {
         await Promise.all(toFetch.slice(i, i + 5).map(async d => {
             try {
                 const detail = await http({ url: `${API}/deliverables/${d.id}`, headers: at });
@@ -202,6 +218,7 @@ async function main(ctx, tokenJson, apiKey, supa) {
         livrables: list.length, finals: done.length, perimetre: scoped.length, lignes: rows.length,
         precedentes: previous.length, previousError, detailsLus: fresh.size, detailsDemandes: toFetch.length,
         sansEmail: done.filter(d => !emails.get(d.id)).length,
+        budgetAtteint: late(), reportes: deferred.size,
     };
     return rows.map(json => ({ json })).concat([{ json: { _diag: diag } }]);
 }

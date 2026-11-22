@@ -33,7 +33,7 @@
 | **139** | KPIs IA - Analyse Géotechnique (SQL) | ~24 lignes, <50 KB | dashboards index + `analyse-geotechnique.html` (brique qualité — pas de gain heures/€) |
 | **158** | KPIs IA - Analyse Acoustique (SQL) | 0 ligne au lancement (module neuf) | dashboards index + `analyse-acoustique.html` (clone card 139, filtre `ILIKE '%acousti%'`) |
 | **160** | KPIs IA - Analyse CCTP vs Référentiel (SQL) | 1 ligne / analyse, ~26 lignes au 02/10/2026, <10 KB | dashboards index + `analyse-cctp.html` (AIDeliverable `CCTP_VS_REFERENTIEL`, avis agrégés en SQL) |
-| **161** | KPIs IA - CCTP : adoption dans les RICT (SQL) | 1 ligne / RICT diffusé depuis le 12/10/2026, ~480 lignes, ~45 s | `analyse-cctp.html` (adoption dans les RICT, déchet par mission) + page Adoption, via `shared/cctp-rict.js` |
+| **161** | KPIs IA - CCTP : adoption dans les RICT (SQL) | 1 ligne / RICT diffusé depuis le 12/10/2026 + RICT en cours, ~1 400 lignes, ~3 s | `analyse-cctp.html` (adoption dans les RICT, déchet par mission) + page Adoption, via `shared/cctp-rict.js` |
 | **n/a — Salesforce REST** | API XPL Funnel | ~5 000 marchés / ~250 leads, ~800 KB | dashboards index + `analyse-ao.html` (funnel IA AO — n'utilise PAS Metabase, voir section dédiée) |
 
 > ⚠️ **134 vs 138** : 134 garde le HTML brut des descriptions (utile pour comparer texte source vs sortie IA), 138 strip le HTML et précalcule `descriptionWordCount` + `hasAi`. Pour les dashboards qui ne font que compter, prends **138** (20× plus léger).
@@ -784,9 +784,17 @@ depuis le 12/10 (ouverture S+), contre 190 dans S+.
 
 **URL :** `https://metabase.btp-force.cloud/question/161`
 **Collection :** KPI IA (id 17)
-**Format :** 1 ligne = 1 RICT diffusé depuis le 12/10/2026 (lancement officiel CCTP), hors YIELD, **plus les RICT en cours** touchés par l'IA (`Statut = EN_COURS`, ajouté le 30/10/2026). 548 diffusés + 269 en cours au 30/10/2026, ~100 KB. Requête ~60 s (timeout n8n 3 min).
-**Durée :** ~45 s (parcourt les notices des RICT et les events d'injection) — le nœud n8n a un timeout de 3 min.
+**Format :** 1 ligne = 1 RICT diffusé depuis le 12/10/2026 (lancement officiel CCTP), hors YIELD, **plus les RICT en cours** touchés par l'IA (`Statut = EN_COURS`, ajouté le 30/10/2026). 1 010 diffusés + 409 en cours au 22/11/2026, ~390 KB. Requête ~3 s depuis l'optimisation du 22/11/2026.
+**Durée :** ~3 s. ⚠️ Le proxy de metabase.btp-force.cloud coupe toute requête à **120 s** (504 « upstream request timeout ») ; le timeout de 3 min du nœud n8n n'y change rien. Du 20 au 22/11/2026, la card dépassait 120 s et le nœud `CCTP RICT` échouait sans bloquer le workflow (continueErrorOutput) : fichier figé.
+
+**Optimisation du 22/11/2026 (résultat identique, 1 419 lignes comparées cellule par cellule) :**
+- `n."status" IN (...)` sans `::text` : la conversion empêchait l'index `(status, reportId)` de `Notice` (4,2 M lignes) ; bloc `nt` de 16 s à 2 s sur une semaine.
+- `ai_rep` : rapports contenant un avis IA calculés une fois, au lieu d'un parcours de `Notice` par brouillon (bloc `rict` de 35 s à 1 s).
+- Agrégats par RICT (`ana_n`, `emis_n`, `nt_n`, `nt_mis`, `inj`, `inj_date`) joints une fois, au lieu de sous-requêtes ligne par ligne (total de 116 s à 2,6 s).
+
+**Colonnes ajoutées le 22/11/2026** pour `adoption-cctp-hebdo.html` : `CreatedAt` (Report.createdAt), `ForecastAmount` (SubAffairDetail.forecastAmount), `AuthorFirstname`, `AuthorLastname`, `AuthorCA` (Agency.analyticalCenter de l'agence principale du rédacteur).
 **Consommé par :** `analyse-cctp.html` (section « Adoption dans les RICT », déchet par mission) et la page Adoption (taux d'usage par personne / agence), via `shared/cctp-rict.js` (`KPICctpRict`).
+`adoption-cctp-hebdo.html` (adoption semaine par semaine par DR, agence, rédacteur ; `shared/cctp-hebdo.js`) lit en plus les colonnes `CreatedAt` (RICT créés depuis le 12/10), `ForecastAmount` (seuil de 500 k€), `AuthorFirstname`, `AuthorLastname`, `AuthorCA` ; elles restent facultatives côté front (ancien fichier : la page signale le manque).
 **Webhook :** `ANALYSE_CCTP_RICT_URL` (fichier `analyse_cctp_rict.json`).
 
 ### Ce que la card permet de mesurer
@@ -858,8 +866,15 @@ WITH ai_ev AS (
     WHERE e."name" = 'Create Notice From AI CCTP'
 ),
 ai AS (SELECT DISTINCT nid FROM ai_ev),
+-- Rapports contenant encore au moins un avis d'origine IA : calculé une fois
+-- (recherche par clé primaire de Notice), au lieu d'un parcours de Notice par brouillon.
+ai_rep AS (
+    SELECT DISTINCT n2."reportId" AS rid
+    FROM ai JOIN "Notice" n2 ON n2."id" = ai.nid
+    WHERE n2."deletedAt" IS NULL
+),
 rict AS (
-    SELECT r."id", r."subAffairId", r."diffusedAt", r."updatedAt", sad."contractNumber", sa."userId", r."createdById",
+    SELECT r."id", r."subAffairId", r."diffusedAt", r."updatedAt", r."createdAt", sad."contractNumber", sad."forecastAmount", sa."userId", r."createdById",
            (r."diffusedAt" IS NOT NULL) AS diffuse
     FROM "Report" r
     JOIN "SubAffair" sa ON sa."id" = r."subAffairId"
@@ -880,8 +895,7 @@ rict AS (
                       AND d2."type"::text = 'CCTP_VS_REFERENTIEL'
                       AND d2."status"::text = 'COMPLETED'
                       AND d2."createdAt" >= '2026-10-12')
-            OR EXISTS (SELECT 1 FROM "Notice" n2 JOIN ai ON ai.nid = n2."id"
-                       WHERE n2."reportId" = r."id" AND n2."deletedAt" IS NULL)))
+            OR r."id" IN (SELECT rid FROM ai_rep)))
       )
 ),
 ana AS (
@@ -915,37 +929,71 @@ nt AS (
     JOIN rict ON rict."id" = n."reportId"
     LEFT JOIN ai ON ai.nid = n."id"
     WHERE n."deletedAt" IS NULL
-      AND n."status"::text IN ('Favorable', 'Suspended', 'Unfavorable')
+      -- Sans ::text : la comparaison sur l'enum garde l'index (status, reportId) de Notice (4 M lignes).
+      AND n."status" IN ('Favorable', 'Suspended', 'Unfavorable')
+),
+-- Agrégats par RICT, calculés une fois (et non relus ligne par ligne dans le SELECT final).
+ana_n AS (
+    SELECT ana.rid, count(DISTINCT ana.did) AS n, max(d."createdAt") AS last
+    FROM ana JOIN "AIDeliverable" d ON d."id" = ana.did
+    GROUP BY ana.rid
+),
+emis_n AS (
+    SELECT rid, sum(n) AS n, string_agg(mission || ':' || n, ';' ORDER BY mission) AS par
+    FROM emis GROUP BY rid
+),
+nt_n AS (
+    SELECT rid, count(*) AS n, count(*) FILTER (WHERE ia) AS ia FROM nt GROUP BY rid
+),
+nt_mis AS (
+    SELECT rid, string_agg(mission || ':' || c, ';' ORDER BY mission) AS par
+    FROM (SELECT rid, COALESCE(mission, 'Autre') AS mission, count(*) AS c FROM nt WHERE ia GROUP BY 1, 2) x
+    GROUP BY rid
+),
+inj AS (
+    SELECT rid, count(*) AS n,
+           count(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM "Notice" n WHERE n."id" = ai_ev.nid AND n."deletedAt" IS NULL)) AS suppr
+    FROM ai_ev GROUP BY rid
+),
+inj_date AS (
+    SELECT e."properties"->'report'->>'id' AS rid, max(e."date")::timestamp AS d
+    FROM "AnalyticEvent" e
+    WHERE e."name" = 'Create Notice From AI CCTP'
+    GROUP BY 1
 )
 SELECT
     rict."id"                                         AS "ReportId",
     rict."diffusedAt"                                 AS "DiffusedAt",
     CASE WHEN rict.diffuse THEN 'DIFFUSE' ELSE 'EN_COURS' END AS "Statut",
-    GREATEST(
-        (SELECT max(d."createdAt") FROM ana JOIN "AIDeliverable" d ON d."id" = ana.did WHERE ana.rid = rict."id"),
-        (SELECT max(e."date")::timestamp FROM "AnalyticEvent" e
-         WHERE e."name" = 'Create Notice From AI CCTP' AND e."properties"->'report'->>'id' = rict."id")
-    )                                                 AS "DerniereActiviteIa",
+    rict."createdAt"                                  AS "CreatedAt",
+    rict."forecastAmount"                             AS "ForecastAmount",
+    GREATEST(ana_n.last, inj_date.d)                  AS "DerniereActiviteIa",
     CASE WHEN rict.diffuse THEN NULL ELSE rict."updatedAt" END AS "DerniereModification",
     rict."contractNumber"                             AS "ContractNumber",
     u."email"                                         AS "UserEmail",
     au."email"                                        AS "AuthorEmail",
     aag."management"                                  AS "AuthorDR",
     aag."productionService"                           AS "AuthorAgence",
+    au."firstname"                                    AS "AuthorFirstname",
+    au."lastname"                                     AS "AuthorLastname",
+    aag."analyticalCenter"                            AS "AuthorCA",
     ag."management"                                   AS "DR",
     ag."productionService"                            AS "Agence",
-    (SELECT count(DISTINCT did) FROM ana WHERE ana.rid = rict."id")                        AS "AnalysesAvant",
-    COALESCE((SELECT sum(n) FROM emis WHERE emis.rid = rict."id"), 0)                      AS "AvisIaEmis",
-    (SELECT string_agg(mission || ':' || n, ';' ORDER BY mission) FROM emis WHERE emis.rid = rict."id") AS "AvisIaEmisParMission",
-    (SELECT count(*) FROM nt WHERE nt.rid = rict."id")                                     AS "AvisRapport",
-    (SELECT count(*) FROM nt WHERE nt.rid = rict."id" AND nt.ia)                           AS "AvisRapportIa",
-    (SELECT string_agg(mission || ':' || c, ';' ORDER BY mission) FROM (
-        SELECT COALESCE(mission, 'Autre') AS mission, count(*) AS c FROM nt
-        WHERE nt.rid = rict."id" AND nt.ia GROUP BY 1) x)                                  AS "AvisRapportIaParMission",
-    (SELECT count(*) FROM ai_ev WHERE ai_ev.rid = rict."id")                               AS "AvisIaInjectes",
-    (SELECT count(*) FROM ai_ev WHERE ai_ev.rid = rict."id"
-        AND NOT EXISTS (SELECT 1 FROM "Notice" n WHERE n."id" = ai_ev.nid AND n."deletedAt" IS NULL)) AS "AvisIaSupprimes"
+    COALESCE(ana_n.n, 0)                              AS "AnalysesAvant",
+    COALESCE(emis_n.n, 0)                             AS "AvisIaEmis",
+    emis_n.par                                        AS "AvisIaEmisParMission",
+    COALESCE(nt_n.n, 0)                               AS "AvisRapport",
+    COALESCE(nt_n.ia, 0)                              AS "AvisRapportIa",
+    nt_mis.par                                        AS "AvisRapportIaParMission",
+    COALESCE(inj.n, 0)                                AS "AvisIaInjectes",
+    COALESCE(inj.suppr, 0)                            AS "AvisIaSupprimes"
 FROM rict
+LEFT JOIN ana_n    ON ana_n.rid    = rict."id"
+LEFT JOIN emis_n   ON emis_n.rid   = rict."id"
+LEFT JOIN nt_n     ON nt_n.rid     = rict."id"
+LEFT JOIN nt_mis   ON nt_mis.rid   = rict."id"
+LEFT JOIN inj      ON inj.rid      = rict."id"
+LEFT JOIN inj_date ON inj_date.rid = rict."id"
 LEFT JOIN "User" u ON u."id" = rict."userId"
 LEFT JOIN "User" au ON au."id" = rict."createdById"
 LEFT JOIN "AgencyToUser" aatu ON aatu."userId" = au."id" AND aatu."isMain" = true

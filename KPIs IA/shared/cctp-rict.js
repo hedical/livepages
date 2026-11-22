@@ -89,6 +89,16 @@ const KPICctpRict = (function () {
                 author: _str(r.AuthorEmail).toLowerCase(),
                 authorDirection: _str(r.AuthorDR),
                 authorAgency: _str(r.AuthorAgence),
+                // Colonnes facultatives (page Adoption CCTP hebdo) : vides tant
+                // que la card ne les expose pas ; la page s'en passe alors.
+                authorFirstname: _str(r.AuthorFirstname),
+                authorLastname: _str(r.AuthorLastname),
+                authorCA: _str(r.AuthorCA),
+                diffusedAt: _str(r.DiffusedAt),
+                reportCreatedAt: _str(r.CreatedAt),
+                // Montant prévisionnel des travaux (SubAffairDetail.forecastAmount) ;
+                // null = colonne absente, 0 = montant non renseigné.
+                forecastAmount: 'ForecastAmount' in r ? (parseFloat(r.ForecastAmount) || 0) : null,
                 analysesAvant,
                 avecIa: analysesAvant > 0,
                 avisIaEmis: _int(r.AvisIaEmis),

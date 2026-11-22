@@ -471,8 +471,16 @@ l'extraction n'est pas automatisable sans compte de service Cognito. Le bouton
 Cycle de mise à jour, tant que l'API n'est pas ouverte :
 
 1. exporter le CSV depuis `admin.btp-force.cloud/contacts` (choix des dates) ;
-2. `node tools/csv-to-autocontact-sps.js "<export.csv>"` ;
-3. remplacer `autocontact_sps.json` dans le bucket `DataFromMetabase`.
+2. `node tools/csv-to-autocontact-sps.js "<ancien export.csv>" "<nouvel export.csv>"` —
+   les exports sont fusionnés et dédoublonnés sur `Contact - id`, le dernier cité l'emportant
+   (passer du plus ancien au plus récent). Un nouvel export n'a donc à couvrir que la période
+   depuis le précédent, avec un chevauchement : le dernier jour d'un export est souvent partiel ;
+3. remplacer `autocontact_sps.json` dans le bucket `DataFromMetabase` — à la main, ou par le
+   workflow n8n « KPIs IA — Dépôt Autocontact SPS » (webhook POST `kpis-ia-autocontact-sps`,
+   en-tête `x-kpis-token`, champ multipart `file` nommé `autocontact_sps.json`). Le jeton est
+   dans le nœud « Contrôler le fichier » du workflow, jamais dans ce dépôt public. Le workflow
+   refuse un fichier hors format ou de moins de 1 000 lignes, pour ne pas effacer l'historique
+   avec un export tronqué.
 
 Le script de conversion produit **exactement la forme des items GraphQL** `listContactTrackings` :
 le jour où l'accès API est ouvert, n8n produit le même fichier, et ni la page ni le webhook

@@ -105,6 +105,31 @@ test('main — lignes + item _diag, fichier précédent absent', async () => {
     assert.ok(diag.previousError);
 });
 
+test('main — budget dépassé : détails reportés, lignes précédentes gardées', async () => {
+    const d2 = Object.assign({}, DELIVERABLE, { id: 'd2', updatedAt: 'nouveau' });
+    const prev = { DeliverableId: 'd2', UpdatedAt: 'ancien', Status: 'COMPLETED', UserEmail: 'a@btp-consultants.fr' };
+    let details = 0;
+    const ctx = fakeCtx({
+        '/deliverables?type=': { items: [DELIVERABLE, d2], totalPages: 1 },
+        '/deliverables/': () => { details++; return DETAIL; },
+        '/users/u1': { email: 'a@btp-consultants.fr' },
+        'analyse_cctp_at.json': [prev],
+    });
+    let t = 0;
+    const out = await AT.main(ctx, { token: 't' }, 'k', {}, { budgetMs: 10, now: () => (t += 100) });
+    assert.equal(details, 0);
+    const rows = out.filter(i => i.json.DeliverableId);
+    assert.deepEqual(rows.map(r => r.json.DeliverableId), ['d2']);
+    assert.equal(rows[0].json.UpdatedAt, 'ancien');
+    const diag = out.find(i => i.json._diag).json._diag;
+    assert.equal(diag.budgetAtteint, true);
+    // d1 : e-mail pas encore connu → reporté (ni classé, ni lu) ;
+    // d2 : e-mail repris du fichier, détail non relu → ligne précédente gardée.
+    assert.equal(diag.reportes, 1);
+    assert.equal(diag.detailsDemandes, 1);
+    assert.equal(diag.detailsLus, 0);
+});
+
 test('main — échec de la liste : seul _diag sort (rien à uploader)', async () => {
     await assert.rejects(AT.main(fakeCtx({ '/deliverables?type=': new Error('401') }), { token: 't' }, 'k', {}));
     const out = await AT.main(fakeCtx({}), {}, 'k', {});

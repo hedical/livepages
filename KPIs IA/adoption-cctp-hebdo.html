@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Adoption de l'analyse CCTP — BTP Consultants CT</title>
+    <!-- Charte AnalyzTech (guideline V1.0) : polices, palette Tailwind.
+         Ordre obligatoire : Tailwind CDN → analyztech-tailwind.js. -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600&display=swap">
+    <link rel="stylesheet" href="shared/analyztech-theme.css?v=202611221250">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="shared/analyztech-tailwind.js?v=202611221250"></script>
+    <style>
+        /* Règles propres à la page (police et fond : shared/analyztech-theme.css). */
+        .tabular { font-variant-numeric: tabular-nums; }
+        .chart svg { display: block; width: 100%; height: auto; }
+        .axe { font-size: 10px; fill: var(--at-graphite); font-family: 'Inter Tight', Arial, sans-serif; }
+        .tip { position: absolute; pointer-events: none; background: var(--at-ink); color: var(--at-off); padding: 6px 10px;
+               border-radius: 7px; font-size: 12px; z-index: 5; white-space: nowrap; }
+        .leg i { display: inline-block; width: 16px; height: 0; vertical-align: 3px; margin-right: 6px; border-top: 2.5px solid; }
+        /* Bascules : pastille active en noir, comme les autres pages. */
+        .seg { display: inline-flex; border: 1px solid var(--at-stone); border-radius: 7px; overflow: hidden; background: var(--at-paper); }
+        .seg button { padding: 6px 12px; font-size: 13px; color: var(--at-graphite); }
+        .seg button + button { border-left: 1px solid var(--at-stone); }
+        .seg button[aria-pressed="true"], .seg button[aria-selected="true"] { background: var(--at-ink); color: var(--at-off); font-weight: 500; }
+        .seg button:hover:not([aria-pressed="true"]):not([aria-selected="true"]) { background: var(--at-green); color: var(--at-ink); }
+        /* Tableau des mailles : en-tête collant, lignes cliquables. */
+        .table-maille { max-height: 480px; overflow: auto; }
+        .table-maille th { position: sticky; top: 0; background: var(--at-off); z-index: 1; }
+        .table-maille th button { display: inline-flex; align-items: center; gap: 4px; font-weight: 500; }
+        .table-maille th button:hover { color: var(--at-ink); text-decoration: underline; text-decoration-color: var(--at-green); text-decoration-thickness: 2px; text-underline-offset: 4px; }
+        .table-maille th button .fl { font-size: 10px; opacity: .4; }
+        .table-maille th button.actif .fl { opacity: 1; }
+        tr.ligne { cursor: pointer; }
+        tr.ligne:hover td { background: var(--at-off); }
+        tr.ligne.sel td { background: #E9F4CA; }
+        /* % ≥ 500 k€ : vert au-delà de 70 %, pierre de 25 à 70 %, graphite sous 25 %. Le chiffre reste écrit. */
+        .taux { display: inline-block; min-width: 3.6em; text-align: center; padding: 2px 8px; border-radius: 999px; font-weight: 500; font-size: 13px; }
+        .t-ok { background: var(--at-green); color: var(--at-ink); }
+        .t-att { background: var(--at-stone45); color: var(--at-ink); }
+        .t-ko { background: var(--at-graphite); color: var(--at-off); }
+        @media (max-width: 720px) { .col-opt { display: none; } }
+    </style>
+    <!-- Date de mise à jour des données (Last-Modified du bucket) : avant le script de page. -->
+    <script src="shared/last-update.js?v=202611221250"></script>
+</head>
+<body>
+    <div class="min-h-screen bg-off">
+        <div class="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+
+            <!-- En-tête -->
+            <div class="mb-8 pb-6 border-b border-stone flex items-end justify-between gap-6 flex-wrap">
+                <div class="flex flex-col gap-5">
+                    <img src="shared/analyztech-wordmark.svg" alt="AnalyzTech" class="at-logo self-start">
+                    <div>
+                        <a href="adoption-agences.html" class="at-back mb-3">← Appropriation de l'IA par agence</a>
+                        <h1 class="at-title text-4xl sm:text-5xl text-ink mb-3">Adoption de l'analyse CCTP, semaine par semaine</h1>
+                        <p class="text-graphite text-sm max-w-2xl">
+                            Part des RICT diffusés précédés d'une analyse CCTP vs référentiel, par direction régionale, agence et rédacteur.
+                            RICT créés depuis l'ouverture du module à tous, le 12/10/2026.
+                        </p>
+                        <div class="mt-3 flex items-center gap-2 flex-wrap text-xs">
+                            <span class="px-3 py-1 font-medium rounded-full bg-ink text-off">BTP Consultants · Contrôle technique</span>
+                            <span id="period-badge" class="hidden px-3 py-1 font-medium rounded-full bg-paper border border-stone text-ink"></span>
+                            <span id="ref-badge" class="hidden px-3 py-1 font-medium rounded-full bg-compliant text-ink"></span>
+                        </div>
+                    </div>
+                </div>
+                <button id="logout-btn" class="at-btn at-btn-ghost">Déconnexion</button>
+            </div>
+
+            <!-- Connexion -->
+            <div id="login-modal" class="hidden fixed inset-0 bg-ink bg-opacity-80 z-50 flex items-center justify-center p-4">
+                <div class="p-8 bg-paper w-full max-w-md rounded-lg border border-stone text-center">
+                    <svg viewBox="0 0 144.2 144.19" class="h-10 w-10 mx-auto mb-6 text-ink" aria-hidden="true"><g fill="currentColor"><path d="M66.74,102.88h36.12v41.3h-38.87C28.9,144.43.24,116.16,0,81.06,0,80.91,0,80.77,0,80.62v-39.31h41.3v36.14c0,14.05,11.39,25.43,25.43,25.43"/><path d="M41.31,0v41.3h61.55v61.57h41.34V0H41.31Z"/></g></svg>
+                    <h3 class="at-title text-3xl text-ink mb-3">Accès sécurisé</h3>
+                    <p class="text-graphite mb-6">Entrez le mot de passe agences ou celui du tableau de bord.</p>
+                    <form id="login-form" class="space-y-4">
+                        <label for="password-input" class="sr-only">Mot de passe</label>
+                        <input type="password" id="password-input" placeholder="Mot de passe" autocomplete="current-password"
+                            class="at-field" required />
+                        <div id="login-error" class="hidden text-ink text-sm bg-compliant rounded-md px-3 py-2">Mot de passe incorrect.</div>
+                        <button type="submit" id="login-button" class="at-btn at-btn-primary w-full justify-center">
+                            <span id="login-text">Se connecter</span>
+                        </button>
+                    </form>
+                </div>
+            </div>
+
+            <!-- Chargement / erreur -->
+            <div id="loading" class="hidden py-24 text-center">
+                <div class="animate-spin rounded-full h-12 w-12 border-2 border-stone mx-auto" style="border-top-color:#1A1A1A"></div>
+                <p class="mt-4 text-graphite">Chargement des données…</p>
+            </div>
+            <div id="error" class="hidden py-16 text-center">
+                <p class="text-ink font-medium" id="error-message"></p>
+                <button id="retry-btn" class="mt-4 at-btn at-btn-primary at-btn-sm">Réessayer</button>
+            </div>
+
+            <!-- Contenu -->
+            <div id="main-content" class="hidden space-y-6">
+
+                <!-- Période -->
+                <div class="at-card flex items-center justify-between gap-3 flex-wrap p-4">
+                    <div class="flex items-center gap-3 flex-wrap text-sm">
+                        <span class="text-ink font-medium">RICT diffusés</span>
+                        <label class="text-graphite" for="sem-debut">de la semaine du</label>
+                        <select id="sem-debut" class="at-field" style="width:auto"></select>
+                        <label class="text-graphite" for="sem-fin">à la semaine du</label>
+                        <select id="sem-fin" class="at-field" style="width:auto"></select>
+                    </div>
+                    <button id="btn-csv" type="button" class="at-btn at-btn-sm">Exporter les courbes (CSV)</button>
+                </div>
+
+                <p id="data-gaps" class="hidden text-sm text-ink bg-paper border border-stone rounded-md px-4 py-3"></p>
+
+                <!-- Chiffres clés -->
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-4" id="kpis"></div>
+
+                <!-- Courbes et tableau par maille -->
+                <section class="space-y-4 pt-2">
+                    <div>
+                        <h2 class="at-title text-3xl text-ink mb-2">Part des RICT précédés d'une analyse IA</h2>
+                        <p class="text-graphite text-sm max-w-3xl">
+                            Chaque point donne la semaine seule, sans cumul : RICT de la semaine précédés d'une analyse IA ÷ RICT diffusés dans la semaine.
+                            En changeant de maille, les courbes affichent la première ligne du tableau ; cliquez une autre ligne pour changer de courbe.
+                        </p>
+                    </div>
+                    <div class="seg" role="tablist" id="onglets-niv" aria-label="Maille"></div>
+                    <div class="flex items-center gap-3 flex-wrap">
+                        <h3 class="at-title text-2xl text-ink" id="ent-titre">Réseau</h3>
+                        <span class="text-sm text-graphite tabular" id="ent-sous"></span>
+                        <button class="at-btn at-btn-sm hidden" id="ent-reseau" type="button">Revenir au réseau</button>
+                    </div>
+                    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                        <div class="at-card p-4 relative">
+                            <p class="text-sm font-medium text-ink">% de RICT avec analyse IA, par semaine</p>
+                            <p class="text-xs text-graphite mb-2">La semaine seule, sans cumul ; en pointillé, le réseau.</p>
+                            <div id="c-pct" class="chart"></div>
+                            <div class="leg flex flex-wrap gap-x-4 gap-y-1 text-xs text-graphite mt-1">
+                                <span><i style="border-color:#1A1A1A"></i>sélection</span>
+                                <span><i style="border-color:#595959;border-top-style:dashed"></i>réseau</span>
+                            </div>
+                        </div>
+                        <div class="at-card p-4 relative">
+                            <p class="text-sm font-medium text-ink">RICT de la semaine</p>
+                            <p class="text-xs text-graphite mb-2">RICT diffusés dans la semaine et RICT précédés d'une analyse IA, sans cumul.</p>
+                            <div id="c-vol" class="chart"></div>
+                            <div class="leg flex flex-wrap gap-x-4 gap-y-1 text-xs text-graphite mt-1">
+                                <span><i style="border-color:#B6B9AD"></i>RICT diffusés</span>
+                                <span><i style="border-color:#1A1A1A"></i>RICT avec analyse IA</span>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="at-card">
+                        <div class="flex items-center gap-3 flex-wrap p-4 border-b border-stone">
+                            <label for="cumul-q" class="sr-only">Rechercher dans le tableau</label>
+                            <input type="search" id="cumul-q" placeholder="Rechercher dans la maille…" class="at-field" style="max-width:280px">
+                            <label class="text-sm text-graphite inline-flex items-center gap-2"><input type="checkbox" id="cumul-min"> au moins 5 RICT</label>
+                        </div>
+                        <div class="table-maille">
+                            <table class="w-full text-sm">
+                                <thead id="cumul-thead" class="text-left text-graphite"></thead>
+                                <tbody id="cumul-tbody" class="divide-y divide-stone"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- Rédacteurs -->
+                <section class="at-card p-4 relative" id="bloc-redac">
+                    <div class="flex items-center justify-between gap-3 flex-wrap">
+                        <h2 class="at-title text-2xl text-ink" id="t-redac">Rédacteurs ayant utilisé l'IA</h2>
+                        <div class="seg" id="vue-sw-r" role="group" aria-label="Lecture de la courbe des rédacteurs"></div>
+                    </div>
+                    <p class="text-xs text-graphite mt-1 mb-2" id="n-redac"></p>
+                    <div id="courbe" class="chart"></div>
+                    <div class="leg flex flex-wrap gap-x-4 gap-y-1 text-xs text-graphite mt-1">
+                        <span><i style="border-color:#1A1A1A"></i>part des rédacteurs</span>
+                        <span><i style="border-color:#B6B9AD"></i>part des RICT</span>
+                    </div>
+                </section>
+
+                <p class="text-xs text-graphite max-w-3xl" id="methode"></p>
+            </div>
+        </div>
+    </div>
+    <div id="toast" class="hidden fixed bottom-5 left-1/2 -translate-x-1/2 bg-ink text-off text-sm px-4 py-2 rounded-md z-50" role="status"></div>
+
+    <script src="shared/utils.js?v=202611221250"></script>
+    <script src="shared/cctp-rict.js?v=202611221250"></script>
+    <script src="shared/cctp-hebdo.js?v=202611221250"></script>
+    <script src="adoption-cctp-hebdo.js?v=202611221250"></script>
+</body>
+</html>

@@ -3,7 +3,13 @@
 // BTP Force (admin.btp-force.cloud/contacts) en `autocontact_sps.json`, le
 // fichier que la page Autocontact SPS lit dans le bucket Supabase.
 //
-//     node tools/csv-to-autocontact-sps.js "chemin/vers/export.csv" [sortie.json]
+//     node tools/csv-to-autocontact-sps.js "export.csv" [sortie.json]
+//     node tools/csv-to-autocontact-sps.js "ancien.csv" "recent.csv" [sortie.json]
+//
+// Plusieurs exports : ils sont FUSIONNÉS, dédoublonnés sur `Contact - id`, le
+// fichier cité en dernier l'emportant (exports à chevauchement : le backoffice
+// plafonne la période, et le dernier jour d'un export est souvent partiel).
+// Les fichiers sont donc à passer du plus ancien au plus récent.
 //
 // Puis déposer le JSON produit dans le bucket `DataFromMetabase` (remplacer le
 // fichier existant). Le webhook passwordROI le signe déjà sous le nom
@@ -23,20 +29,15 @@ const fs = require('fs');
 const path = require('path');
 const KPI = require('../shared/utils.js');
 
-const [, , csvPath, outPathArg] = process.argv;
-if (!csvPath) {
-    console.error('Usage : node tools/csv-to-autocontact-sps.js "<export.csv>" [sortie.json]');
+const args = process.argv.slice(2);
+const outPathArg = args.length > 1 && /\.json$/i.test(args[args.length - 1]) ? args.pop() : null;
+const csvPaths = args;
+if (!csvPaths.length) {
+    console.error('Usage : node tools/csv-to-autocontact-sps.js "<export.csv>" ["<export plus récent.csv>"…] [sortie.json]');
     process.exit(1);
 }
-const outPath = outPathArg || path.join(path.dirname(csvPath), 'autocontact_sps.json');
+const outPath = outPathArg || path.join(path.dirname(csvPaths[csvPaths.length - 1]), 'autocontact_sps.json');
 
-const rows = KPI.parseFullCSV(fs.readFileSync(csvPath, 'utf8').replace(/^﻿/, ''), ';');
-if (rows.length < 2) {
-    console.error('CSV vide ou illisible :', csvPath);
-    process.exit(1);
-}
-
-const headers = rows[0];
 const COLUMNS = {
     date: 'Date',
     heure: 'Heure',
@@ -58,24 +59,51 @@ const COLUMNS = {
     proposes: 'Contacts proposés par le livrable'
 };
 
-const idx = {};
-const missing = [];
-for (const [key, label] of Object.entries(COLUMNS)) {
-    idx[key] = headers.indexOf(label);
-    if (idx[key] < 0) missing.push(label);
-}
-if (missing.length) {
-    console.error("Colonnes absentes de l'export (le backoffice a changé ?) :", missing.join(', '));
-    process.exit(1);
-}
+// Clé de dédoublonnage entre exports : lue, jamais recopiée dans la sortie.
+const CONTACT_ID = 'Contact - id';
 
 const get = (row, i) => (i < row.length ? row[i] : '');
 const nullIfEmpty = v => (v && v.trim() !== '' ? v : null);
 
+// Lignes de tous les exports, indexées par identifiant de contact : un contact
+// présent dans deux exports garde la version du plus récent (cité en dernier).
+const merged = new Map();
+let anonymous = 0;
+for (const csvPath of csvPaths) {
+    const rows = KPI.parseFullCSV(fs.readFileSync(csvPath, 'utf8').replace(/^﻿/, ''), ';');
+    if (rows.length < 2) {
+        console.error('CSV vide ou illisible :', csvPath);
+        process.exit(1);
+    }
+    const headers = rows[0];
+    const idx = {};
+    const missing = [];
+    for (const [key, label] of Object.entries(COLUMNS)) {
+        idx[key] = headers.indexOf(label);
+        if (idx[key] < 0) missing.push(label);
+    }
+    if (missing.length) {
+        console.error(`Colonnes absentes de ${path.basename(csvPath)} (le backoffice a changé ?) :`, missing.join(', '));
+        process.exit(1);
+    }
+    const iId = headers.indexOf(CONTACT_ID);
+    if (iId < 0 && csvPaths.length > 1) {
+        console.error(`Colonne « ${CONTACT_ID} » absente de ${path.basename(csvPath)} : fusion sans doublons impossible.`);
+        process.exit(1);
+    }
+    let count = 0;
+    rows.slice(1).forEach((row, i) => {
+        const id = iId >= 0 ? get(row, iId) : '';
+        merged.set(id || `#${anonymous++}`, { row, idx, file: path.basename(csvPath), line: i + 2 });
+        count++;
+    });
+    console.log(`${path.basename(csvPath)} : ${count} lignes`);
+}
+
 const ignored = [];
-const items = rows.slice(1).map((row, i) => {
+const items = [...merged.values()].map(({ row, idx, file, line }) => {
     const date = KPI.parseFrDateTime(get(row, idx.date), get(row, idx.heure));
-    if (!date) { ignored.push(i + 2); return null; }
+    if (!date) { ignored.push(`${file}:${line}`); return null; }
     return {
         createdAt: date.toISOString(),
         sourceType: get(row, idx.origine).toUpperCase() === 'IA' ? 'IA' : 'MANUAL',
@@ -95,7 +123,7 @@ const items = rows.slice(1).map((row, i) => {
         deliverableType: nullIfEmpty(get(row, idx.typeLivrable)),
         proposedCount: parseInt(get(row, idx.proposes), 10) || 0
     };
-}).filter(Boolean);
+}).filter(Boolean).sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0));
 
 fs.writeFileSync(outPath, JSON.stringify(items), 'utf8');
 

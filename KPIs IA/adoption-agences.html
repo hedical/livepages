@@ -9,9 +9,9 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600&display=swap">
-    <link rel="stylesheet" href="shared/analyztech-theme.css?v=202611121258">
+    <link rel="stylesheet" href="shared/analyztech-theme.css?v=202611221250">
     <script src="https://cdn.tailwindcss.com"></script>
-    <script src="shared/analyztech-tailwind.js?v=202611121258"></script>
+    <script src="shared/analyztech-tailwind.js?v=202611221250"></script>
     <style>
         /* Règles propres à la page (police et fond : shared/analyztech-theme.css). */
         .tabular { font-variant-numeric: tabular-nums; }
@@ -19,7 +19,7 @@
         th[data-sort]:hover { color: #1A1A1A; text-decoration: underline; text-decoration-color: #BAF266; text-decoration-thickness: 2px; text-underline-offset: 4px; }
     </style>
     <!-- Date de mise à jour des données (Last-Modified du bucket) : avant le script de page. -->
-    <script src="shared/last-update.js?v=202611121258"></script>
+    <script src="shared/last-update.js?v=202611221250"></script>
 </head>
 <body>
     <div class="min-h-screen bg-off">
@@ -116,50 +116,22 @@
                     <p id="table-note" class="px-4 py-3 text-xs text-graphite border-t border-stone"></p>
                 </div>
 
-                <!-- Analyse CCTP dans les RICT (card 161, shared/cctp-rict.js) -->
-                <section id="cctp-section" class="space-y-4 pt-4">
+                <!-- Analyse CCTP dans les RICT : page dédiée, semaine par semaine -->
+                <a href="adoption-cctp-hebdo.html" class="at-card at-click flex items-center justify-between gap-4 flex-wrap px-5 py-4 no-underline">
                     <div>
-                        <h2 class="at-title text-3xl text-ink mb-2">Analyse CCTP dans les RICT</h2>
-                        <p class="text-graphite text-sm max-w-3xl">
-                            Ce que chaque agence fait de l'IA par rapport à ce qu'elle produit dans S+ : la part de ses RICT diffusés précédés d'une analyse CCTP,
-                            et dans ces RICT, la part des avis venant de l'IA. Période : RICT diffusés depuis l'ouverture du module, le 12/10/2026.
-                            Agence du rédacteur du RICT. Les RICT en cours (non diffusés, actifs depuis le 12/10) sont comptés à part : ils donnent le volume d'activité, mais les taux ne portent que sur les RICT diffusés.
-                        </p>
+                        <p class="at-title text-2xl text-ink">Analyse CCTP dans les RICT</p>
+                        <p class="text-graphite text-sm mt-1">Part des RICT précédés d'une analyse IA, semaine par semaine, par direction régionale, agence et rédacteur.</p>
                     </div>
-                    <p id="cctp-missing" class="hidden text-sm text-ink bg-compliant rounded-md px-3 py-2"></p>
-                    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4" id="cctp-tiles"></div>
-                    <div class="at-card">
-                        <div class="overflow-x-auto">
-                            <table class="w-full text-sm">
-                                <thead>
-                                    <tr class="bg-off text-left text-graphite">
-                                        <th class="px-4 py-3 font-medium" data-csort="key">Agence</th>
-                                        <th class="px-4 py-3 font-medium" data-csort="dr">Direction régionale</th>
-                                        <th class="px-4 py-3 font-medium text-right" data-csort="rict" title="RICT diffusés depuis le 12/10/2026">RICT diffusés</th>
-                                        <th class="px-4 py-3 font-medium text-right" data-csort="enCours" title="RICT non diffusés, créés ou modifiés depuis le 12/10 (ou contenant des avis IA) : hors taux tant qu'ils ne sont pas diffusés">RICT en cours</th>
-                                        <th class="px-4 py-3 font-medium text-right" data-csort="rictTotal" title="RICT diffusés + RICT en cours">Total RICT</th>
-                                        <th class="px-4 py-3 font-medium" data-csort="tauxRecours" title="RICT précédés d'au moins une analyse CCTP ÷ RICT diffusés">Recours à l'IA</th>
-                                        <th class="px-4 py-3 font-medium" data-csort="partIa" title="Dans les RICT avec analyse : avis d'origine IA ÷ avis du rapport (Favorable, Suspendu, Défavorable)">Part IA des avis</th>
-                                        <th class="px-4 py-3 font-medium" data-csort="tauxUtilisation" title="Dans les RICT avec analyse : avis d'origine IA retrouvés dans le rapport ÷ avis émis par l'IA">Avis IA utilisés</th>
-                                        <th class="px-4 py-3 font-medium text-right" data-csort="supprimes" title="Avis IA injectés dans le rapport puis supprimés">Avis IA supprimés</th>
-                                        <th class="px-4 py-3 font-medium text-right" data-csort="enCoursAvecAvisIa" title="RICT en cours qui contiennent déjà des avis IA">En cours avec avis IA</th>
-                                    </tr>
-                                </thead>
-                                <tbody id="cctp-body" class="divide-y divide-stone"></tbody>
-                                <tfoot id="cctp-total" class="border-t-2 border-ink"></tfoot>
-                            </table>
-                        </div>
-                        <p id="cctp-note" class="px-4 py-3 text-xs text-graphite border-t border-stone"></p>
-                    </div>
-                </section>
+                    <span class="at-btn at-btn-primary">Voir l'adoption CCTP →</span>
+                </a>
             </div>
         </div>
     </div>
 
-    <script src="shared/utils.js?v=202611121258"></script>
-    <script src="shared/sources.js?v=202611121258"></script>
-    <script src="shared/adoption.js?v=202611121258"></script>
-    <script src="shared/cctp-rict.js?v=202611121258"></script>
-    <script src="adoption-agences.js?v=202611121258"></script>
+    <script src="shared/utils.js?v=202611221250"></script>
+    <script src="shared/sources.js?v=202611221250"></script>
+    <script src="shared/adoption.js?v=202611221250"></script>
+    <script src="shared/cctp-rict.js?v=202611221250"></script>
+    <script src="adoption-agences.js?v=202611221250"></script>
 </body>
 </html>
