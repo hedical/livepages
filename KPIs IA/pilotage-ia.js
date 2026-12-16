@@ -707,9 +707,14 @@ function renderMiloPart(depense, start, end) {
     const b = document.createElement('strong');
     b.className = 'text-ink font-medium';
     b.textContent = eur(miloEur);
-    el.append('Dont Milo : ', b, part + ', déjà compris dans OpenRouter (console Milo, '
-        + listeFr(mois.map(moisLibelle)) + ').'
-        + (incomplets.length ? ' Relevés incomplets pour ' + listeFr(incomplets.map(moisLibelle)) + ' : part sous-estimée.' : ''));
+    // Sans dépense OpenRouter relevée sur la période, « dont » n'a pas de sens :
+    // le coût Milo existe, c'est le relevé OpenRouter qui manque.
+    const sansOpenRouter = !(depense.openRouterEur > 0);
+    el.append(sansOpenRouter ? 'Milo : ' : 'Dont Milo : ', b, part
+        + (sansOpenRouter
+            ? ' relevés dans sa console (' + listeFr(mois.map(moisLibelle)) + '), alors qu\'aucune dépense OpenRouter n\'est relevée sur ces mois : l\'export OpenRouter est à rafraîchir.'
+            : ', déjà compris dans OpenRouter (console Milo, ' + listeFr(mois.map(moisLibelle)) + ').')
+        + (incomplets.length ? ' Relevés incomplets pour ' + listeFr(incomplets.map(moisLibelle)) + ' : montant sous-estimé.' : ''));
     el.classList.remove('hidden');
 }
 
