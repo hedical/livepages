@@ -50,6 +50,24 @@ test('buildStats — RICT créés avant le 12/10 exclus quand CreatedAt est expo
     assert.deepEqual(s.personnes[0].sem['2026-10-12'], [1, 0, 0, 0]);
 });
 
+test('buildStats — indice 0 seulement quand Index est exposé (réindiçages exclus)', () => {
+    const items = R.parseRows([
+        row({ ReportId: 'a', DiffusedAt: '2026-10-13', AuthorEmail: 'a@x.fr', Index: '0', AnalysesAvant: 1 }),
+        row({ ReportId: 'b', DiffusedAt: '2026-10-14', AuthorEmail: 'a@x.fr', Index: '1' }),
+        row({ ReportId: 'c', DiffusedAt: '2026-10-15', AuthorEmail: 'a@x.fr', Index: '2' }),
+        row({ ReportId: 'd', Statut: 'EN_COURS', DiffusedAt: '', AuthorEmail: 'a@x.fr', Index: '' }),
+    ]);
+    assert.equal(items[3].index, null);
+    const s = H.buildStats(items);
+    assert.equal(s.hasIndex, true);
+    assert.equal(s.exclusIndices, 2);
+    assert.deepEqual(s.personnes[0].sem['2026-10-12'], [1, 1, 0, 1]);
+    // Ancien fichier sans colonne Index : tout compte.
+    const old = H.buildStats(R.parseRows([row({ ReportId: 'a', DiffusedAt: '2026-10-13', AuthorEmail: 'a@x.fr' }), row({ ReportId: 'b', DiffusedAt: '2026-10-14', AuthorEmail: 'a@x.fr' })]));
+    assert.equal(old.hasIndex, false);
+    assert.equal(old.personnes[0].sem['2026-10-12'][0], 2);
+});
+
 test('buildStats — seuil de 500 k€ et 7 derniers jours', () => {
     const items = R.parseRows([
         row({ ReportId: 'a', DiffusedAt: '2026-10-13', AuthorEmail: 'a@x.fr', ForecastAmount: '800000', AnalysesAvant: 1 }),

@@ -793,6 +793,8 @@ depuis le 12/10 (ouverture S+), contre 190 dans S+.
 - Agrégats par RICT (`ana_n`, `emis_n`, `nt_n`, `nt_mis`, `inj`, `inj_date`) joints une fois, au lieu de sous-requêtes ligne par ligne (total de 116 s à 2,6 s).
 
 **Colonnes ajoutées le 22/11/2026** pour `adoption-cctp-hebdo.html` : `CreatedAt` (Report.createdAt), `ForecastAmount` (SubAffairDetail.forecastAmount), `AuthorFirstname`, `AuthorLastname`, `AuthorCA` (Agency.analyticalCenter de l'agence principale du rédacteur).
+
+**Colonne `Index` ajoutée le 16/12/2026** (`Report.index`) : 0 = RICT initial, 1, 2… = réindiçages, chacun étant un `Report` distinct de la même affaire. Toujours renseignée sur les RICT diffusés, vide sur les brouillons. `adoption-cctp-hebdo` ne compte que l'indice 0 (correction d'Elia : compter les réindiçages défavorisait le taux — au 16/12, RICT créés et diffusés depuis le 12/10 : 23,3 % tous indices contre 25,1 % à l'indice 0 ; ≥ 500 k€ : 28,5 % contre 35,8 %). Les autres pages (analyse-cctp) comptent encore tous les indices.
 **Consommé par :** `analyse-cctp.html` (section « Adoption dans les RICT », déchet par mission) et la page Adoption (taux d'usage par personne / agence), via `shared/cctp-rict.js` (`KPICctpRict`).
 `adoption-cctp-hebdo.html` (adoption semaine par semaine par DR, agence, rédacteur ; `shared/cctp-hebdo.js`) lit en plus les colonnes `CreatedAt` (RICT créés depuis le 12/10), `ForecastAmount` (seuil de 500 k€), `AuthorFirstname`, `AuthorLastname`, `AuthorCA` ; elles restent facultatives côté front (ancien fichier : la page signale le manque).
 **Webhook :** `ANALYSE_CCTP_RICT_URL` (fichier `analyse_cctp_rict.json`).
@@ -874,7 +876,7 @@ ai_rep AS (
     WHERE n2."deletedAt" IS NULL
 ),
 rict AS (
-    SELECT r."id", r."subAffairId", r."diffusedAt", r."updatedAt", r."createdAt", sad."contractNumber", sad."forecastAmount", sa."userId", r."createdById",
+    SELECT r."id", r."subAffairId", r."diffusedAt", r."updatedAt", r."createdAt", r."index", sad."contractNumber", sad."forecastAmount", sa."userId", r."createdById",
            (r."diffusedAt" IS NOT NULL) AS diffuse
     FROM "Report" r
     JOIN "SubAffair" sa ON sa."id" = r."subAffairId"
@@ -967,6 +969,7 @@ SELECT
     CASE WHEN rict.diffuse THEN 'DIFFUSE' ELSE 'EN_COURS' END AS "Statut",
     rict."createdAt"                                  AS "CreatedAt",
     rict."forecastAmount"                             AS "ForecastAmount",
+    rict."index"                                      AS "Index",
     GREATEST(ana_n.last, inj_date.d)                  AS "DerniereActiviteIa",
     CASE WHEN rict.diffuse THEN NULL ELSE rict."updatedAt" END AS "DerniereModification",
     rict."contractNumber"                             AS "ContractNumber",

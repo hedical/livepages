@@ -99,6 +99,9 @@ const KPICctpRict = (function () {
                 // Montant prévisionnel des travaux (SubAffairDetail.forecastAmount) ;
                 // null = colonne absente, 0 = montant non renseigné.
                 forecastAmount: 'ForecastAmount' in r ? (parseFloat(r.ForecastAmount) || 0) : null,
+                // Indice du rapport (Report.index) : 0 = RICT initial, 1, 2… = réindiçages.
+                // null = colonne absente ou non renseignée (brouillons).
+                index: _str(r.Index) === '' ? null : _int(r.Index),
                 analysesAvant,
                 avecIa: analysesAvant > 0,
                 avisIaEmis: _int(r.AvisIaEmis),

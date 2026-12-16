@@ -176,6 +176,7 @@ function renderPeriode() {
     const gaps = [];
     if (!S.stats.hasCreatedAt) gaps.push('la date de création des RICT (les RICT créés avant le 12/10 mais diffusés depuis sont comptés)');
     if (!S.stats.hasAmount) gaps.push('le montant prévisionnel des travaux (pas de lecture au seuil de 500 k€)');
+    if (!S.stats.hasIndex) gaps.push('l\'indice des RICT (les réindiçages sont comptés comme des RICT)');
     $('data-gaps').textContent = gaps.length ? 'La source (card Metabase 161) ne fournit pas encore ' + gaps.join(', ni ') + '.' : '';
     $('data-gaps').classList.toggle('hidden', !gaps.length);
 }
@@ -386,7 +387,9 @@ function renderRedacteurs() {
 
     $('methode').textContent = 'Un RICT est éligible s\'il a été diffusé dans la période choisie, depuis le 12/10/2026 (ouverture du module à tous)'
         + (S.stats.hasCreatedAt ? ' et créé depuis cette date' : '')
-        + ', hors affaires YIELD. Il compte « avec IA » si une analyse CCTP vs référentiel a été terminée sur l\'affaire avant sa diffusion.'
+        + ', hors affaires YIELD.'
+        + (S.stats.hasIndex ? ' Seul l\'indice initial (indice 0) compte : un réindiçage (indice 1, 2…) n\'est pas un nouveau RICT.' : '')
+        + ' Il compte « avec IA » si une analyse CCTP vs référentiel a été terminée sur l\'affaire avant sa diffusion.'
         + (S.stats.hasAmount ? ' Le seuil de 500 k€ porte sur le montant prévisionnel des travaux de l\'affaire dans S+ (montant absent = moins de 500 k€).' : '')
         + ' Le rédacteur est la personne qui a créé le RICT dans S+ ; son agence est son agence principale dans S+ ou, à défaut, celle de la majorité de ses affaires.'
         + ' Les agrégats par agence et par DR suivent ce rattachement du rédacteur. Monaco, sans DR dans S+, est rattachée à la DR Sud Est.'
