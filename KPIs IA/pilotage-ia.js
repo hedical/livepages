@@ -516,12 +516,19 @@ function renderCompleteness(depense, gains, start, end) {
 
     // Mistral : relevé MENSUEL à la main dans sa console (pas d'API sans plan
     // Enterprise). On dit jusqu'où il va, et si le dernier mois est partiel.
+    // Deux organisations (BTPConsultants, puis AnalyzTech) : additionnées par mois.
     if (mistral && mistral.mois.length) {
-        const dansPeriode = mistral.mois.filter(m => m.mois >= start && m.mois <= end);
+        const parMois = KPIMistral.eurParMois(mistral);
+        const dansPeriode = Object.keys(parMois).filter(m => m >= start && m <= end).sort()
+            .map(m => Object.assign({ mois: m }, parMois[m]));
         if (dansPeriode.length) {
             const partiels = dansPeriode.filter(m => !m.complet);
-            phrases.push('Mistral (usage direct de son API, OCR) relevé dans sa console pour '
-                + listeFr(dansPeriode.map(m => moisLibelle(m.mois)))
+            const orgs = [];
+            dansPeriode.forEach(m => m.organisations.forEach(o => { if (orgs.indexOf(o) < 0) orgs.push(o); }));
+            phrases.push('Mistral (usage direct de son API, OCR ; organisation' + (orgs.length > 1 ? 's ' : ' ') + listeFr(orgs) + ') relevé dans sa console '
+                + (dansPeriode.length > 3
+                    ? deMois(dansPeriode[0].mois) + ' à ' + moisLibelle(dansPeriode[dansPeriode.length - 1].mois)
+                    : 'pour ' + listeFr(dansPeriode.map(m => moisLibelle(m.mois))))
                 + (partiels.length ? ' — ' + listeFr(partiels.map(m => moisLibelle(m.mois) + ' jusqu\'au ' + m.au.slice(8, 10) + '/' + m.au.slice(5, 7))) + ' seulement' : '')
                 + '.');
         }

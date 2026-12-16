@@ -11,6 +11,12 @@
 // main, déposé sur le webhook n8n kpis-ia-mistral, qui le fusionne dans
 // DataFromMetabase/mistral_usage.json (signé MISTRAL_USAGE_URL).
 //
+// DEUX organisations : « BTPConsultants » (historique, jusqu'à novembre 2026)
+// et « AnalyzTech » (depuis novembre 2026). Un relevé porte son organisation,
+// lue dans la page (nom affiché juste au-dessus de « Utilisation de
+// l'organisation ») ; l'historique garde un relevé par mois ET par organisation,
+// et eurParMois les additionne. Un ancien relevé sans organisation = AnalyzTech.
+//
 // Usage DIRECT de l'API Mistral (OCR aujourd'hui) : les modèles Mistral appelés
 // via OpenRouter sont déjà dans la dépense OpenRouter et n'apparaissent pas ici.
 //
@@ -44,6 +50,9 @@ const KPIMistral = (function () {
         return { jour: p.year + '-' + p.month + '-' + p.day, heure: p.hour + ':' + p.minute };
     }
 
+    const ORG_DEFAUT = 'AnalyzTech';
+    const orgDe = (x) => (x && x.organisation) || ORG_DEFAUT;
+
     function moisSuivant(mois) {
         const [a, m] = mois.split('-').map(Number);
         return m === 12 ? (a + 1) + '-01' : a + '-' + String(m + 1).padStart(2, '0');
@@ -73,6 +82,13 @@ const KPIMistral = (function () {
             throw new Error('Le relevé doit tenir dans un seul mois (' + mois + ') : il va jusqu\'au ' + a.jour + ' ' + a.heure + '.');
         }
         const complet = d.jour === mois + '-01' && d.heure === '00:00' && a.jour === finMois && a.heure === '00:00';
+
+        // Organisation : passée en option, sinon le nom affiché par la console
+        // deux lignes au-dessus du titre (organisation, puis espace de travail).
+        let organisation = o.organisation || null;
+        const iTitre = lignes.indexOf('Utilisation de l\'organisation');
+        if (!organisation && iTitre >= 2) organisation = lignes[iTitre - 2];
+        if (!organisation) throw new Error('Organisation introuvable : passer options.organisation.');
 
         const iTotal = lignes.indexOf('Coût total estimé');
         if (iTotal < 0) throw new Error('« Coût total estimé » introuvable dans le texte.');
@@ -107,6 +123,7 @@ const KPIMistral = (function () {
         return {
             type: 'mistral-releve', version: 1,
             le: new Date(le).toISOString(),
+            organisation,
             mois, du: d.jour + ' ' + d.heure, au: a.jour + ' ' + a.heure, complet,
             coutEur, requetes, detail,
         };
@@ -123,8 +140,11 @@ const KPIMistral = (function () {
         const h = historique && historique.type === 'mistral-historique'
             ? historique
             : { type: 'mistral-historique', version: 1, mois: [] };
-        const parMois = new Map((h.mois || []).map(m => [m.mois, m]));
-        const ancien = parMois.get(releve.mois);
+        // Clé : mois ET organisation. Un ancien relevé sans organisation
+        // appartient à l'organisation par défaut.
+        const cle = (x) => x.mois + '|' + ((x && x.organisation) || 'AnalyzTech');
+        const parMois = new Map((h.mois || []).map(m => [cle(m), m]));
+        const ancien = parMois.get(cle(releve));
         let garder = false;
         if (ancien) {
             if (ancien.complet && !releve.complet) garder = true;
@@ -134,22 +154,33 @@ const KPIMistral = (function () {
             }
         }
         if (!garder) {
-            parMois.set(releve.mois, {
-                mois: releve.mois, du: releve.du, au: releve.au, complet: releve.complet,
+            parMois.set(cle(releve), {
+                mois: releve.mois, organisation: (releve.organisation || 'AnalyzTech'), du: releve.du, au: releve.au, complet: releve.complet,
                 coutEur: releve.coutEur, requetes: releve.requetes, detail: releve.detail || [],
                 releveLe: releve.le,
             });
         }
-        const mois = Array.from(parMois.values()).sort((a, b) => a.mois.localeCompare(b.mois));
+        const mois = Array.from(parMois.values()).sort((a, b) => cle(a).localeCompare(cle(b)));
         const maj = mois.reduce((x, m) => (String(m.releveLe) > x ? String(m.releveLe) : x), '');
         return { type: 'mistral-historique', version: 1, maj, mois };
     }
 
-    // Coût par mois pour Pilotage IA : { 'AAAA-MM': { eur, complet, au } }.
+    // Coût par mois pour Pilotage IA, organisations additionnées :
+    //   { 'AAAA-MM': { eur, complet, au, organisations: [...] } }
+    // `complet` seulement si chaque relevé du mois l'est ; `au` = la fin de
+    // couverture la plus précoce parmi eux.
     function eurParMois(historique) {
         const out = {};
         ((historique && historique.mois) || []).forEach((m) => {
-            out[m.mois] = { eur: Number(m.coutEur) || 0, complet: !!m.complet, au: m.au };
+            const e = out[m.mois];
+            if (!e) {
+                out[m.mois] = { eur: Number(m.coutEur) || 0, complet: !!m.complet, au: m.au, organisations: [orgDe(m)] };
+                return;
+            }
+            e.eur = Math.round((e.eur + (Number(m.coutEur) || 0)) * 100) / 100;
+            e.complet = e.complet && !!m.complet;
+            if (String(m.au) < String(e.au)) e.au = m.au;
+            if (e.organisations.indexOf(orgDe(m)) < 0) e.organisations.push(orgDe(m));
         });
         return out;
     }

@@ -45,7 +45,7 @@ function nodeCode() {
         'const r = fusionnerPourDepot(texte, releve);',
         'const buf = Buffer.from(JSON.stringify(r.historique), \'utf8\');',
         'return [{',
-        '  json: { moisAvant: r.moisAvant, moisApres: r.moisApres, mois: releve.mois, coutEur: releve.coutEur, complet: releve.complet, maj: r.historique.maj },',
+        '  json: { moisAvant: r.moisAvant, moisApres: r.moisApres, mois: releve.mois, organisation: releve.organisation || \'AnalyzTech\', coutEur: releve.coutEur, complet: releve.complet, maj: r.historique.maj },',
         '  binary: { data: await this.helpers.prepareBinaryData(buf, \'mistral_usage.json\', \'application/json\') }',
         '}];',
     ].join('\n');

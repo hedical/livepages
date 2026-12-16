@@ -11,6 +11,7 @@ function page(from, to, total, lignes) {
     return [
         'Title: Usage - Admin - Mistral',
         'URL: https://admin.mistral.ai/organization/usage?view=costs&from=' + from + '&to=' + to,
+        'HC', 'AnalyzTech', 'Default Workspace', 'Utilisation de l\'organisation',
         'Exporter',
         'Total des requêtes API',
         '12,34 k',
@@ -70,7 +71,7 @@ test('mergeHistorique — un mois complet l\'emporte, la couverture la plus long
     assert.equal(h.mois[0].coutEur, 232.05);
     assert.equal(M.mergeHistorique(h, partiel).mois[0].coutEur, 232.05); // le partiel ne revient pas
     assert.deepEqual(M.mergeHistorique(h, complet), h);                  // rejouer ne change rien
-    assert.deepEqual(M.eurParMois(h), { '2026-11': { eur: 232.05, complet: true, au: '2026-12-01 00:00' } });
+    assert.deepEqual(M.eurParMois(h), { '2026-11': { eur: 232.05, complet: true, au: '2026-12-01 00:00', organisations: ['AnalyzTech'] } });
 });
 
 test('dépôt n8n — fusion et code de nœud autonome', () => {
@@ -103,4 +104,25 @@ test('costs — Mistral s\'ajoute au total et écarte les saisies Mistral du mê
     assert.deepEqual(ag.moisCouvertsMistral, ['2026-11']);
     const s = C.sumRange(ag.parMois, '2026-10', '2026-11');
     assert.equal(Math.round(s.mistralEur * 100) / 100, 232.05);
+});
+
+test('organisations — un relevé par mois ET par organisation, additionnés par eurParMois', () => {
+    const r = (org, eur, complet) => ({ type: 'mistral-releve', version: 1, le: '2026-12-16T10:00:00.000Z', organisation: org,
+        mois: '2026-11', du: '2026-11-01 00:00', au: complet ? '2026-12-01 00:00' : '2026-11-20 00:00', complet, coutEur: eur, requetes: 1, detail: [] });
+    // Ancien relevé sans organisation : AnalyzTech par défaut.
+    let h = M.mergeHistorique(null, Object.assign(r(null, 232.05, true), { organisation: undefined }));
+    h = M.mergeHistorique(h, r('BTPConsultants', 100.5, false));
+    assert.equal(h.mois.length, 2);
+    h = M.mergeHistorique(h, r('BTPConsultants', 120, true));
+    assert.equal(h.mois.length, 2);
+    assert.deepEqual(M.eurParMois(h)['2026-11'], { eur: 352.05, complet: true, au: '2026-12-01 00:00', organisations: ['AnalyzTech', 'BTPConsultants'] });
+    h = M.mergeHistorique(h, r('AnalyzTech', 50, false));
+    assert.equal(h.mois.length, 2); // partiel AnalyzTech ignoré face au complet
+});
+
+test('parseReleve — organisation lue au-dessus du titre de la page', () => {
+    assert.equal(M.parseReleve(NOV).organisation, 'AnalyzTech');
+    assert.equal(M.parseReleve(NOV.replace('\nAnalyzTech\n', '\nBTPConsultants\n')).organisation, 'BTPConsultants');
+    assert.equal(M.parseReleve(NOV, { organisation: 'X' }).organisation, 'X');
+    assert.throws(() => M.parseReleve(NOV.replace("Utilisation de l'organisation", 'Autre titre')), /Organisation introuvable/);
 });
