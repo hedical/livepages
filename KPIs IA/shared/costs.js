@@ -733,12 +733,19 @@ const KPICosts = (function () {
     // o.mistral : { 'AAAA-MM': { eur } }, relevé de la console Mistral (usage
     // direct de l'API Mistral, en euros). Même règle : sur un mois qu'il couvre,
     // une ligne de registre dont le fournisseur est Mistral est exclue et signalée.
+    //
+    // o.claude : { 'AAAA-MM': { eur } }, coût des sièges Claude (Team Groupe et
+    // Pôle PPI, shared/claude.js : sièges relevés × tarif facturé). Coût FIXE de
+    // licence. Sur un mois qu'il couvre, une ligne de registre de licence dont le
+    // fournisseur est Claude ou Anthropic est exclue et signalée.
     function aggregateMonthly(options) {
         const o = options || {};
         const params = normalizeParams(o.params);
         const registre = o.registre || [];
         const mistral = o.mistral || {};
         const moisMistral = new Set(Object.keys(mistral).filter(isValidMonth));
+        const claude = o.claude || {};
+        const moisClaude = new Set(Object.keys(claude).filter(isValidMonth));
         const or = o.openRouter || {};
         const usdParMois = or.usdParMois || {};
         const moisCouverts = new Set(Object.keys(usdParMois));
@@ -751,6 +758,7 @@ const KPICosts = (function () {
                     openRouterEur: 0,
                     registreEur: 0,
                     mistralEur: 0,
+                    claudeEur: 0,
                     totalEur: 0,
                     fixeEur: 0,
                     variableEur: 0,
@@ -780,9 +788,30 @@ const KPICosts = (function () {
             e.parFournisseur.Mistral = (e.parFournisseur.Mistral || 0) + eur;
         });
 
+        moisClaude.forEach((m) => {
+            const eur = Number(claude[m] && claude[m].eur) || 0;
+            const e = ensure(m);
+            e.claudeEur += eur;
+            e.fixeEur += eur; // abonnement par siège : ne dépend pas de l'usage
+            e.parCategorie.licence = (e.parCategorie.licence || 0) + eur;
+            e.parFournisseur.Claude = (e.parFournisseur.Claude || 0) + eur;
+        });
+
         registre.forEach((l) => {
             if (!isValidMonth(l.mois)) return;
             const e = ensure(l.mois);
+            if (moisClaude.has(l.mois) && l.categorie === 'licence'
+                && /claude|anthropic/i.test(String(l.fournisseur || ''))) {
+                e.lignesIgnorees.push({
+                    id: l.id,
+                    mois: l.mois,
+                    fournisseur: l.fournisseur,
+                    montant: l.montant,
+                    devise: l.devise,
+                    motif: 'remplacé par les sièges Claude relevés',
+                });
+                return;
+            }
             if (moisMistral.has(l.mois) && /mistral/i.test(String(l.fournisseur || ''))) {
                 e.lignesIgnorees.push({
                     id: l.id,
@@ -815,13 +844,15 @@ const KPICosts = (function () {
         });
 
         Object.keys(parMois).forEach((m) => {
-            parMois[m].totalEur = parMois[m].openRouterEur + parMois[m].registreEur + parMois[m].mistralEur;
+            parMois[m].totalEur = parMois[m].openRouterEur + parMois[m].registreEur
+                + parMois[m].mistralEur + parMois[m].claudeEur;
         });
 
         return {
             parMois,
             moisCouvertsOpenRouter: Array.from(moisCouverts).sort(),
             moisCouvertsMistral: Array.from(moisMistral).sort(),
+            moisCouvertsClaude: Array.from(moisClaude).sort(),
             moisPartielOpenRouter: or.moisPartiel || null,
         };
     }
@@ -833,6 +864,7 @@ const KPICosts = (function () {
             openRouterEur: 0,
             registreEur: 0,
             mistralEur: 0,
+            claudeEur: 0,
             fixeEur: 0,
             variableEur: 0,
             parCategorie: {},
@@ -848,6 +880,7 @@ const KPICosts = (function () {
             res.openRouterEur += e.openRouterEur;
             res.registreEur += e.registreEur;
             res.mistralEur += e.mistralEur || 0;
+            res.claudeEur += e.claudeEur || 0;
             res.fixeEur += e.fixeEur;
             res.variableEur += e.variableEur;
             Object.keys(e.parCategorie).forEach((k) => {
@@ -881,6 +914,10 @@ const KPICosts = (function () {
         const utilisateursActifs = Number(o.utilisateursActifs) || 0;
         const heuresGagnees = Number(o.heuresGagnees) || 0;
         const joursPeriode = Number(o.joursPeriode) || 0;
+        // Nombre de mois de la période : les coûts « par tête » sont rendus PAR
+        // MOIS (moyenne de la période), sinon ils grossissent avec la plage
+        // choisie et ne se comparent à rien. 0 ou absent = pas de moyenne.
+        const nbMois = Number(o.nbMois) || 0;
 
         // Même définition que app.js:58 — CA / (effectif x heures annuelles).
         const tauxHoraire = ratio(params.caGroupe, effectif * params.heuresAnnuelles);
@@ -909,8 +946,11 @@ const KPICosts = (function () {
             joursPeriode,
             tauxHoraire,
             gainEur,
+            nbMois,
             coutParCollaborateur: mesuree ? ratio(depense, effectif) : null,
             coutParUtilisateurActif: mesuree ? ratio(depense, utilisateursActifs) : null,
+            coutParCollaborateurMois: (mesuree && nbMois > 0) ? ratio(depense, effectif * nbMois) : null,
+            coutParUtilisateurActifMois: (mesuree && nbMois > 0) ? ratio(depense, utilisateursActifs * nbMois) : null,
             pctMasseSalariale: (mesuree && pctMasse !== null) ? pctMasse * 100 : null,
             coutParHeureGagnee: mesuree ? ratio(depense, heuresGagnees) : null,
             ratioLevier: (gainEur === null) ? null : ratio(gainEur, depense),

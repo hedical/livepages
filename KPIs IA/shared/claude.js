@@ -163,9 +163,92 @@ const KPIClaude = (function () {
         return { abs: cur - prev, pct: prev ? (cur - prev) / prev : null };
     }
 
+    // ==================== COÛT DES SIÈGES ====================
+    //
+    // Prix par siège et par mois, en euros, tels que facturés par Anthropic
+    // (Stripe, facture Team Groupe SQQKNYMM-0089 du 1/12/2026, période du 1/12
+    // au 1/01 : 40 Premium à 105,23 €, 110 Standard à 21,04 €, sans TVA
+    // facturée). Mêmes tarifs appliqués au Pôle PPI, qui a sa propre
+    // facturation : à vérifier sur sa console si l'écart compte.
+    // Hors coût : les crédits d'utilisation (dépassements, factures de quelques
+    // dizaines d'euros) ne sont pas dans les exports — à saisir au registre.
+    const TARIFS_SIEGE_EUR = Object.freeze({
+        standard: 21.04,
+        premium: 105.23,
+        source: 'facture Anthropic du 1/12/2026 (Team Groupe)',
+    });
+
+    const MOIS_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+    function moisSuivant(mois) {
+        const a = Number(mois.slice(0, 4));
+        const m = Number(mois.slice(5, 7));
+        return m === 12 ? (a + 1) + '-01' : a + '-' + String(m + 1).padStart(2, '0');
+    }
+
+    // Sièges d'une Team, mois par mois : le DERNIER relevé « membres » du mois
+    // fait foi. Un mois sans relevé, entre le premier relevé de la Team et
+    // `jusqua` (inclus), reprend les sièges du mois précédent et porte
+    // `reporte: true` : l'abonnement court, même si l'export n'a pas été fait.
+    function siegesParMois(kpis, team, jusqua) {
+        const releves = historique(kpis, team)
+            .filter((e) => e && e.membres && /^\d{4}-\d{2}-\d{2}$/.test(String(e.date)))
+            .slice()
+            .sort((a, b) => a.date.localeCompare(b.date));
+        const out = {};
+        if (!releves.length) return out;
+        releves.forEach((e) => {
+            const total = num(e.membres.sieges);
+            const premium = Math.min(num(e.membres.premium), total);
+            out[e.date.slice(0, 7)] = { sieges: total, premium, standard: total - premium, date: e.date, reporte: false };
+        });
+        const fin = MOIS_RE.test(String(jusqua || '')) ? jusqua : Object.keys(out).sort().pop();
+        let m = Object.keys(out).sort()[0];
+        let prec = null;
+        while (m <= fin) {
+            if (out[m]) prec = out[m];
+            else if (prec) out[m] = Object.assign({}, prec, { reporte: true });
+            m = moisSuivant(m);
+        }
+        return out;
+    }
+
+    // Coût des sièges des deux Teams, mois par mois :
+    //   { 'AAAA-MM': { eur, sieges, premium, standard, reporte, teams: { groupe: {...}, ppi: {...} } } }
+    // `jusqua` : dernier mois à couvrir (le mois courant, injecté pour rester pur).
+    // Par défaut, le dernier mois relevé toutes Teams confondues.
+    function coutSiegesParMois(kpis, options) {
+        const o = options || {};
+        const tarifs = o.tarifs || TARIFS_SIEGE_EUR;
+        const teams = teamsAvailable(kpis);
+        let jusqua = o.jusqua;
+        if (!MOIS_RE.test(String(jusqua || ''))) {
+            jusqua = teams
+                .map((t) => Object.keys(siegesParMois(kpis, t)).sort().pop())
+                .filter(Boolean).sort().pop();
+        }
+        const out = {};
+        teams.forEach((t) => {
+            const parMois = siegesParMois(kpis, t, jusqua);
+            Object.keys(parMois).forEach((m) => {
+                const s = parMois[m];
+                const eur = Math.round((s.standard * num(tarifs.standard) + s.premium * num(tarifs.premium)) * 100) / 100;
+                const e = out[m] || (out[m] = { eur: 0, sieges: 0, premium: 0, standard: 0, reporte: false, teams: {} });
+                e.eur = Math.round((e.eur + eur) * 100) / 100;
+                e.sieges += s.sieges; e.premium += s.premium; e.standard += s.standard;
+                e.reporte = e.reporte || s.reporte;
+                e.teams[t] = Object.assign({ eur }, s);
+            });
+        });
+        return out;
+    }
+
     return {
         TEAMS,
         LABELS,
+        TARIFS_SIEGE_EUR,
+        siegesParMois,
+        coutSiegesParMois,
         teamsAvailable,
         combineMembres,
         combineSkills,

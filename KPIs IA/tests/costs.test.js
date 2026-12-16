@@ -1182,3 +1182,14 @@ test('historique — la depense importee alimente bien les KPIs en euros', () =>
     assert.ok(Math.abs(s.parCategorie.inference - 40.5) < 1e-9);
     assert.ok(Math.abs(s.variableEur - 40.5) < 1e-9);
 });
+
+test('computeKpis — coûts par tête PAR MOIS, moyennés sur la période', () => {
+    const k = C.computeKpis({ depenseEur: 1200, effectif: 100, utilisateursActifs: 20, nbMois: 3 });
+    assert.equal(k.coutParCollaborateur, 12);
+    assert.equal(k.coutParCollaborateurMois, 4);
+    assert.equal(k.coutParUtilisateurActifMois, 20);
+    const sans = C.computeKpis({ depenseEur: 1200, effectif: 100, utilisateursActifs: 20 });
+    assert.equal(sans.coutParCollaborateurMois, null);
+    const zero = C.computeKpis({ depenseEur: 0, effectif: 100, nbMois: 3 });
+    assert.equal(zero.coutParCollaborateurMois, null);
+});

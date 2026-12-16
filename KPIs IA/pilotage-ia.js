@@ -35,6 +35,7 @@ let OPENROUTER_URL = '';   // fichier de relevés JSON du job n8n
 let EXPORT_URLS = [];      // exports CSV du bucket : [{ nom, url }]
 let MILO_URL = '';         // milo_assistant.json : relevés de la console Milo
 let MISTRAL_URL = '';      // mistral_usage.json : coût relevé dans la console Mistral
+let CLAUDE_URL = '';       // claude_kpis.json : sièges des Teams Claude (exports console)
 
 // ==================== STATE ====================
 let releves = [];          // relevés normalisés, toutes sources confondues
@@ -50,6 +51,7 @@ let agregat = null;        // résultat de aggregateMonthly
 let snapshot = null;       // instantané des gains publié par le dashboard
 let milo = null;           // historique Milo (shared/milo.js) : une PART d'OpenRouter
 let mistral = null;        // historique Mistral (shared/mistral.js) : un fournisseur EN PLUS
+let claudeCouts = null;    // sièges Claude × tarif, par mois (shared/claude.js) : licence EN PLUS
 let periode = { start: null, end: null };
 
 let depenseChart = null;
@@ -156,6 +158,7 @@ async function authenticateWithPassword(password) {
         OPENROUTER_URL = urls.OPENROUTER_USAGE_URL || urls.OPENROUTER_URL || '';
         MILO_URL = urls.MILO_ASSISTANT_URL || '';
         MISTRAL_URL = urls.MISTRAL_USAGE_URL || '';
+        CLAUDE_URL = urls.CLAUDE_KPIS_URL || '';
 
         // Tout nom commençant par OPENROUTER_EXPORT est traité comme un export
         // CSV. Ajouter une année, ou l'export d'un ancien compte, se fait donc
@@ -320,6 +323,20 @@ async function loadData() {
             }
         }
 
+        // Claude : abonnements Team (Groupe et PPI), sièges relevés dans les
+        // exports de la console × tarif facturé. Licence fixe, hors OpenRouter :
+        // elle s'ajoute. Les mois sans export reprennent les sièges précédents
+        // jusqu'au mois courant (l'abonnement court).
+        claudeCouts = null;
+        if (CLAUDE_URL && typeof KPIClaude !== 'undefined') {
+            try {
+                const r = await fetch(CLAUDE_URL, { cache: 'no-store' });
+                if (r.ok) claudeCouts = KPIClaude.coutSiegesParMois(await r.json(), { jusqua: moisCourant() });
+            } catch (e) {
+                console.warn('Fichier Claude indisponible :', e);
+            }
+        }
+
         recomposerReleves();
         recompute();
         initPeriodeDefaults();
@@ -345,6 +362,7 @@ function recompute() {
     agregat = KPICosts.aggregateMonthly({
         registre, openRouter, params,
         mistral: mistral ? KPIMistral.eurParMois(mistral) : {},
+        claude: claudeCouts || {},
     });
 }
 
@@ -381,6 +399,7 @@ function render() {
         utilisateursActifs: gains.utilisateursMaxMois,
         heuresGagnees: gains.heures,
         joursPeriode: jours,
+        nbMois: KPICosts.monthsRange(start, end).length,
         params,
     });
 
@@ -391,7 +410,7 @@ function render() {
     renderCompleteness(depense, gains, start, end);
     renderHeadline(kpis, depense, gains, jours);
     renderBudget(depense);
-    renderParCollaborateur(kpis, gains);
+    renderParCollaborateur(kpis, gains, start, end);
     renderStructure(depense, start, end);
     renderMiloPart(depense, start, end);
     renderIgnorees(depense);
@@ -508,6 +527,33 @@ function renderCompleteness(depense, gains, start, end) {
         }
     }
 
+    // Claude : sièges des Teams × tarif facturé. On dit sur quels mois, combien
+    // de sièges, et quels mois reprennent un relevé antérieur.
+    if (claudeCouts) {
+        const dansPeriode = Object.keys(claudeCouts).filter(m => m >= start && m <= end).sort();
+        if (dansPeriode.length) {
+            const dernier = claudeCouts[dansPeriode[dansPeriode.length - 1]];
+            // « Pôle PPI en décembre 2026 » : Team et mois sans export propre.
+            const reportes = [];
+            dansPeriode.forEach((m) => {
+                Object.keys(claudeCouts[m].teams).forEach((x) => {
+                    if (claudeCouts[m].teams[x].reporte) reportes.push(KPIClaude.LABELS[x] + ' en ' + moisLibelle(m));
+                });
+            });
+            const t = KPIClaude.TARIFS_SIEGE_EUR;
+            phrases.push('Claude (' + listeFr(Object.keys(dernier.teams).map(x => KPIClaude.LABELS[x])) + ') compté pour '
+                + listeFr(dansPeriode.map(moisLibelle)) + ' : sièges relevés × tarif facturé ('
+                + nombre(dernier.premium) + ' Premium à ' + eur(t.premium, 2) + ', '
+                + nombre(dernier.standard) + ' Standard à ' + eur(t.standard, 2) + ' par mois au dernier mois)'
+                + (reportes.length ? ' ; sans export pour ' + listeFr(reportes) + ', sièges du relevé précédent' : '')
+                + '. Les crédits d\'utilisation (dépassements) ne sont pas compris.');
+        }
+        const avant = Object.keys(claudeCouts).sort()[0];
+        if (avant && start < avant) {
+            phrases.push('Claude n\'est pas compté avant ' + moisLibelle(avant) + ' (premier export des sièges).');
+        }
+    }
+
     const manquantes = ['infra', 'ocr', 'licence']
         .filter(c => !depense.parCategorie[c])
         .map(c => LIBELLES_CATEGORIE[c].toLowerCase());
@@ -536,6 +582,7 @@ function renderHeadline(kpis, depense, gains, jours) {
     setText('kpi-depense-sub', mesuree
         ? eur(depense.openRouterEur) + ' OpenRouter · '
             + (depense.mistralEur > 0 ? eur(depense.mistralEur) + ' Mistral · ' : '')
+            + (depense.claudeEur > 0 ? eur(depense.claudeEur) + ' Claude · ' : '')
             + eur(depense.registreEur) + ' saisi'
         : 'ni relevé OpenRouter, ni ligne saisie');
 
@@ -652,19 +699,26 @@ function updateBudgetGauge(ratio, realise, budget) {
     }
 }
 
-function renderParCollaborateur(kpis, gains) {
+function renderParCollaborateur(kpis, gains, start, end) {
     const mesuree = kpis.depenseMesuree;
+    // Coûts PAR MOIS : moyenne de la période choisie. Le cumul de la période
+    // et l'équivalent annuel sont donnés en sous-titre.
+    const periodeTxt = kpis.nbMois > 1
+        ? 'moyenne de ' + nombre(kpis.nbMois) + ' mois (' + moisCourt(start) + ' → ' + moisCourt(end) + ')'
+        : moisLibelle(start);
+    const annuel = (v) => (v === null ? '—' : eur(v * 12, 0));
 
-    setText('kpi-cout-collab', eur(kpis.coutParCollaborateur, 2));
+    setText('kpi-cout-collab', kpis.coutParCollaborateurMois === null ? '—' : eur(kpis.coutParCollaborateurMois, 2) + '/mois');
     setText('kpi-cout-collab-sub', !mesuree ? SANS_COUT
         : kpis.effectif
-            ? 'sur ' + nombre(kpis.effectif) + ' collaborateurs'
+            ? 'soit ' + annuel(kpis.coutParCollaborateurMois) + '/an · ' + nombre(kpis.effectif) + ' collaborateurs · ' + periodeTxt
+                + (kpis.nbMois > 1 ? ' · cumul ' + eur(kpis.coutParCollaborateur, 2) : '')
             : 'effectif inconnu — passez par le tableau de bord');
 
-    setText('kpi-cout-actif', eur(kpis.coutParUtilisateurActif, 2));
+    setText('kpi-cout-actif', kpis.coutParUtilisateurActifMois === null ? '—' : eur(kpis.coutParUtilisateurActifMois, 2) + '/mois');
     setText('kpi-cout-actif-sub', !mesuree ? SANS_COUT
         : gains.utilisateursMaxMois
-            ? nombre(gains.utilisateursMaxMois) + ' utilisateurs actifs (mois le plus large)'
+            ? 'soit ' + annuel(kpis.coutParUtilisateurActifMois) + '/an · ' + nombre(gains.utilisateursMaxMois) + ' utilisateurs actifs (mois le plus large)'
             : 'aucun utilisateur actif sur la période');
 
     setText('kpi-pour-mille', kpis.coutPourMilleDeCA === null
@@ -677,14 +731,14 @@ function renderParCollaborateur(kpis, gains) {
     let commentaire;
     if (!mesuree) {
         commentaire = 'Aucun coût relevé sur la période : branchez le relevé OpenRouter ou saisissez vos factures pour que ces deux indicateurs prennent un sens.';
-    } else if (kpis.coutParCollaborateur === null || kpis.coutParUtilisateurActif === null) {
+    } else if (kpis.coutParCollaborateurMois === null || kpis.coutParUtilisateurActifMois === null) {
         commentaire = 'Le rapprochement des deux coûts demande un effectif et des utilisateurs actifs connus sur la période.';
     } else {
         const taux = kpis.utilisateursActifs / kpis.effectif;
-        commentaire = 'La dépense est portée par ' + nombre(taux * 100, 0) + ' % de l\'effectif. '
-            + 'Le coût par utilisateur actif (' + eur(kpis.coutParUtilisateurActif, 2)
-            + ') mesure l\'intensité d\'usage réelle ; le coût par collaborateur ('
-            + eur(kpis.coutParCollaborateur, 2) + ') mesure ce que coûte l\'IA rapportée à toute l\'entreprise. '
+        commentaire = 'Coûts par mois, moyennés sur la période choisie. La dépense est portée par ' + nombre(taux * 100, 0) + ' % de l\'effectif. '
+            + 'Le coût par utilisateur actif (' + eur(kpis.coutParUtilisateurActifMois, 2)
+            + '/mois) mesure l\'intensité d\'usage réelle ; le coût par collaborateur ('
+            + eur(kpis.coutParCollaborateurMois, 2) + '/mois) mesure ce que coûte l\'IA rapportée à toute l\'entreprise. '
             + 'Élargir l\'adoption fait converger les deux.';
     }
     setText('collab-comment', commentaire);
@@ -847,6 +901,7 @@ function renderDepenseChart(start, end) {
     const openRouterSerie = mois.map(m => (agregat.parMois[m] ? agregat.parMois[m].openRouterEur : 0));
     const registreSerie = mois.map(m => (agregat.parMois[m] ? agregat.parMois[m].registreEur : 0));
     const mistralSerie = mois.map(m => (agregat.parMois[m] ? (agregat.parMois[m].mistralEur || 0) : 0));
+    const claudeSerie = mois.map(m => (agregat.parMois[m] ? (agregat.parMois[m].claudeEur || 0) : 0));
 
     if (depenseChart) depenseChart.destroy();
     depenseChart = new Chart(canvas, {
@@ -863,6 +918,11 @@ function renderDepenseChart(start, end) {
                     label: 'Mistral (console)',
                     data: mistralSerie,
                     backgroundColor: 'rgba(251, 146, 60, 0.85)',
+                },
+                {
+                    label: 'Claude (sièges Team)',
+                    data: claudeSerie,
+                    backgroundColor: 'rgba(98, 181, 229, 0.85)',
                 },
                 {
                     label: 'Saisie manuelle',

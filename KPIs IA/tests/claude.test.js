@@ -81,3 +81,63 @@ test('delta — absolu et relatif, null sans précédent', () => {
     assert.deepEqual(C.delta(3, 0), { abs: 3, pct: null });
     assert.equal(C.delta(3, undefined), null);
 });
+
+// ==================== COÛT DES SIÈGES ====================
+
+const TARIFS = { standard: 20, premium: 100 };
+
+test('siegesParMois — dernier relevé du mois, report jusqu à jusqua', () => {
+    const k = { teams: { groupe: { historique: [
+        { date: '2026-11-02', membres: membres({ sieges: 10, premium: 2 }) },
+        { date: '2026-11-23', membres: membres({ sieges: 12, premium: 3 }) },
+        { date: '2026-11-25', skills: {} },
+    ] } } };
+    const s = C.siegesParMois(k, 'groupe', '2027-01');
+    assert.deepEqual(Object.keys(s).sort(), ['2026-11', '2026-12', '2027-01']);
+    assert.equal(s['2026-11'].sieges, 12);
+    assert.equal(s['2026-11'].premium, 3);
+    assert.equal(s['2026-11'].standard, 9);
+    assert.equal(s['2026-11'].reporte, false);
+    assert.equal(s['2026-12'].reporte, true);
+    assert.equal(s['2027-01'].sieges, 12);
+});
+
+test('coutSiegesParMois — deux Teams additionnées, standard et premium au tarif', () => {
+    const c = C.coutSiegesParMois(KPIS, { tarifs: TARIFS });
+    // groupe : 8 standard + 2 premium = 360 ; ppi : 2 standard + 2 premium = 240.
+    assert.equal(c['2026-11'].eur, 600);
+    assert.equal(c['2026-11'].sieges, 14);
+    assert.equal(c['2026-11'].teams.groupe.eur, 360);
+    assert.equal(c['2026-11'].teams.ppi.eur, 240);
+});
+
+test('coutSiegesParMois — tarifs par défaut = facture Anthropic', () => {
+    const k = { teams: { groupe: { historique: [{ date: '2026-12-08', membres: membres({ sieges: 150, premium: 40 }) }] } } };
+    // Facture du 1/12/2026 : 40 × 105,23 + 110 × 21,04 = 6 523,60 €.
+    assert.equal(C.coutSiegesParMois(k)['2026-12'].eur, 6523.6);
+});
+
+test('coutSiegesParMois — sans relevé : vide', () => {
+    assert.deepEqual(C.coutSiegesParMois(null), {});
+    assert.deepEqual(C.coutSiegesParMois({ teams: {} }, { jusqua: '2026-12' }), {});
+});
+
+test('coutSiegesParMois → aggregateMonthly : licence fixe, ligne de registre Claude écartée', () => {
+    const K = require('../shared/costs.js');
+    const claude = C.coutSiegesParMois(KPIS, { tarifs: TARIFS });
+    const ag = K.aggregateMonthly({
+        claude,
+        registre: [
+            { id: 'a', mois: '2026-11', fournisseur: 'Anthropic', categorie: 'licence', nature: 'fixe', montant: 500, devise: 'EUR' },
+            { id: 'b', mois: '2026-11', fournisseur: 'Anthropic', categorie: 'autre', nature: 'variable', montant: 30, devise: 'EUR' },
+        ],
+    });
+    const nov = ag.parMois['2026-11'];
+    assert.equal(nov.claudeEur, 600);
+    assert.equal(nov.fixeEur, 600);
+    assert.equal(nov.registreEur, 30);
+    assert.equal(nov.totalEur, 630);
+    assert.equal(nov.lignesIgnorees.length, 1);
+    assert.equal(nov.lignesIgnorees[0].id, 'a');
+    assert.equal(K.sumRange(ag.parMois, '2026-10', '2026-12').claudeEur, 600);
+});
