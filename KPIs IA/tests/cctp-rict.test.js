@@ -34,6 +34,21 @@ test('parsePayload — CSV brut et enveloppe n8n, YIELD exclu, emails en minuscu
     assert.deepEqual(R.parsePayload(HEADER), []);
 });
 
+test('parseRows — réindiçages (Index > 0) écartés, indice 0 et indice vide conservés', () => {
+    const items = R.parseRows([
+        { ReportId: 'i0', DiffusedAt: '2026-10-20', ContractNumber: 'C-A-1', Index: '0', AnalysesAvant: 1, AvisIaEmis: 10 },
+        { ReportId: 'i1', DiffusedAt: '2026-10-27', ContractNumber: 'C-A-1', Index: '1', AnalysesAvant: 1, AvisIaEmis: 10 },
+        { ReportId: 'i2', DiffusedAt: '2026-11-03', ContractNumber: 'C-A-1', Index: 2, AnalysesAvant: 0 },
+        { ReportId: 'brouillon', Statut: 'EN_COURS', DiffusedAt: '', ContractNumber: 'C-A-2', Index: '' },
+        { ReportId: 'ancien', DiffusedAt: '2026-10-20', ContractNumber: 'C-A-3' },
+    ]);
+    assert.deepEqual(items.map(i => i.reportId), ['i0', 'brouillon', 'ancien']);
+    assert.deepEqual(items.map(i => i.index), [0, null, null]);
+    const s = R.aggregate(items);
+    assert.equal(s.rict, 2);
+    assert.equal(s.avisIaEmis, 10); // l'analyse de l'affaire n'est comptée qu'une fois
+});
+
 test('parseRows — agence vide (compte S+ sans agence principale) : repli sur le n° d\'affaire', () => {
     const [a, b] = R.parseRows([
         { ReportId: 'r1', ContractNumber: 'C-CT78-2026-20-1', Agence: '', DR: '' },

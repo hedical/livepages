@@ -6,9 +6,8 @@
 // Source : items de la card 161 (KPICctpRict.parsePayload). Périmètre :
 //  - RICT DIFFUSÉS depuis le 12/10/2026 (les RICT en cours ne comptent pas) ;
 //  - créés depuis le 12/10/2026 quand la card expose CreatedAt ;
-//  - indice 0 seulement quand la card expose Index : un réindiçage (indice 1,
-//    2…) est un nouveau Report de la même affaire, le compter aussi
-//    défavorisait le taux (correction d'Elia, décembre 2026) ;
+//  - indice 0 seulement : les réindiçages sont écartés dès la lecture de la
+//    card (KPICctpRict.parseRows), comme sur les autres pages ;
 //  - « avec IA » = au moins une analyse CCTP terminée avant la diffusion
 //    (item.avecIa, AnalysesAvant > 0) ;
 //  - seuil de 500 k€ sur le montant prévisionnel des travaux quand la card
@@ -81,7 +80,7 @@ const KPICctpHebdo = (function () {
      * Returns { semaines, personnes: [{email, prenom, nom, agence, ca, dr,
      *           sem: {lundi: [rict, avecIa, petits, grosAvecIa]}}],
      *           finDonnees, j7, hasAmount, hasCreatedAt, hasIndex,
-     *           exclusAvantDebut, exclusIndices }
+     *           exclusAvantDebut }
      */
     function buildStats(items, options) {
         const opts = options || {};
@@ -99,7 +98,7 @@ const KPICctpHebdo = (function () {
         });
 
         const pers = new Map(), sems = new Set(), seen = new Set();
-        let finDonnees = null, exclusAvantDebut = 0, exclusIndices = 0;
+        let finDonnees = null, exclusAvantDebut = 0;
         const eligible = [];
         list.forEach(it => {
             if (!it.reportId || seen.has(it.reportId)) return;
@@ -110,7 +109,6 @@ const KPICctpHebdo = (function () {
                 const created = dayOf(it.reportCreatedAt);
                 if (created && created < DEBUT) { exclusAvantDebut++; return; }
             }
-            if (hasIndex && it.index > 0) { exclusIndices++; return; }
             if (!finDonnees || day > finDonnees) finDonnees = day;
             const petit = hasAmount ? !(it.forecastAmount >= SEUIL) : false;
             eligible.push({ it, day, petit });
@@ -148,7 +146,7 @@ const KPICctpHebdo = (function () {
             j7 = { du, au: refDay, gros: last.length, grosIa: last.filter(e => e.it.avecIa).length };
         }
 
-        return { semaines: [...sems].sort(), personnes, finDonnees, j7, hasAmount, hasCreatedAt, hasIndex, exclusAvantDebut, exclusIndices };
+        return { semaines: [...sems].sort(), personnes, finDonnees, j7, hasAmount, hasCreatedAt, hasIndex, exclusAvantDebut };
     }
 
     // Arrondi au dixième de pourcentage ; null sans dénominateur.

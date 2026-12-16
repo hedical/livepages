@@ -3259,7 +3259,7 @@ function appendCctpAuthorsSheet(lib, wb) {
     // Total : agrégat de tous les RICT (pas une moyenne des taux par rédacteur).
     rows.push(line(KPICctpRict.aggregate(rictItems), `Total (${groups.length} rédacteurs)`, ''));
     rows.push([]);
-    rows.push(['Source : RICT diffusés depuis le 12/10/2026 (card Metabase 161), rédacteur = auteur du RICT.']);
+    rows.push(['Source : RICT diffusés depuis le 12/10/2026, indice initial seul (card Metabase 161), rédacteur = auteur du RICT.']);
     rows.push(['Recours = RICT précédés d\'une analyse CCTP ÷ RICT diffusés. Part IA et avis utilisés : dans les RICT avec analyse.']);
     rows.push(['RICT en cours : non diffusés, créés ou modifiés depuis le 12/10, ou contenant des avis IA. Hors taux.']);
     lib.utils.book_append_sheet(wb, adoptionSheet(lib, rows, [24, 34, 11, 10, 20, 10, 10, 10, 12, 12, 12, 12, 10, 12, 14, 14], { 9: '0%', 10: '0%', 11: '0%' }), 'CCTP par rédacteur');

@@ -9,6 +9,9 @@
 // actifs depuis le 12/10 (créés ou modifiés depuis), ou touchés par l'IA.
 // Cf. metabase-queries.md, card 161.
 //
+// Seul l'indice initial d'un RICT compte (colonne Index = 0) : les
+// réindiçages sont écartés dès la lecture, pour toutes les pages.
+//
 // Les RICT en cours ne sont JAMAIS dans les taux (recours, part IA,
 // utilisation, déchet) : leur contenu n'est pas définitif. Ils sont comptés à
 // part (enCours*), pour ne pas rendre invisible quelqu'un qui utilise l'IA
@@ -66,6 +69,12 @@ const KPICctpRict = (function () {
             const contractNumber = _str(r.ContractNumber);
             if (contractNumber.toUpperCase().includes('YIELD')) return;
             const m = contractNumber.match(/C-([A-Z0-9]+)-/);
+            // Réindiçages exclus (Report.index > 0) : un nouvel indice est un
+            // autre Report de la même affaire, pas un nouveau RICT. Le compter
+            // doublait le RICT et l'analyse IA de l'affaire, et faisait baisser
+            // tous les taux (correction d'Elia, 16/12/2026). Index vide
+            // (brouillons, ancien fichier sans la colonne) : conservé.
+            if (_str(r.Index) !== '' && _int(r.Index) > 0) return;
             const analysesAvant = _int(r.AnalysesAvant);
             // Colonne absente (ancien fichier) = RICT diffusé.
             const diffuse = _str(r.Statut).toUpperCase() !== 'EN_COURS';
@@ -99,8 +108,8 @@ const KPICctpRict = (function () {
                 // Montant prévisionnel des travaux (SubAffairDetail.forecastAmount) ;
                 // null = colonne absente, 0 = montant non renseigné.
                 forecastAmount: 'ForecastAmount' in r ? (parseFloat(r.ForecastAmount) || 0) : null,
-                // Indice du rapport (Report.index) : 0 = RICT initial, 1, 2… = réindiçages.
-                // null = colonne absente ou non renseignée (brouillons).
+                // Indice du rapport (Report.index) : 0 ici (les réindiçages sont
+                // écartés plus haut) ; null = colonne absente ou vide (brouillons).
                 index: _str(r.Index) === '' ? null : _int(r.Index),
                 analysesAvant,
                 avecIa: analysesAvant > 0,

@@ -57,10 +57,11 @@ test('buildStats — indice 0 seulement quand Index est exposé (réindiçages e
         row({ ReportId: 'c', DiffusedAt: '2026-10-15', AuthorEmail: 'a@x.fr', Index: '2' }),
         row({ ReportId: 'd', Statut: 'EN_COURS', DiffusedAt: '', AuthorEmail: 'a@x.fr', Index: '' }),
     ]);
-    assert.equal(items[3].index, null);
+    // Réindiçages écartés dès la lecture ; brouillon sans indice conservé.
+    assert.deepEqual(items.map(i => i.reportId), ['a', 'd']);
+    assert.equal(items[1].index, null);
     const s = H.buildStats(items);
     assert.equal(s.hasIndex, true);
-    assert.equal(s.exclusIndices, 2);
     assert.deepEqual(s.personnes[0].sem['2026-10-12'], [1, 1, 0, 1]);
     // Ancien fichier sans colonne Index : tout compte.
     const old = H.buildStats(R.parseRows([row({ ReportId: 'a', DiffusedAt: '2026-10-13', AuthorEmail: 'a@x.fr' }), row({ ReportId: 'b', DiffusedAt: '2026-10-14', AuthorEmail: 'a@x.fr' })]));
