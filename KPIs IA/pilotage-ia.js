@@ -34,6 +34,7 @@ const WEBHOOK_URL = KPI.WEBHOOK_URL;
 let OPENROUTER_URL = '';   // fichier de relevés JSON du job n8n
 let EXPORT_URLS = [];      // exports CSV du bucket : [{ nom, url }]
 let MILO_URL = '';         // milo_assistant.json : relevés de la console Milo
+let MISTRAL_URL = '';      // mistral_usage.json : coût relevé dans la console Mistral
 
 // ==================== STATE ====================
 let releves = [];          // relevés normalisés, toutes sources confondues
@@ -48,6 +49,7 @@ let params = null;         // paramètres macro
 let agregat = null;        // résultat de aggregateMonthly
 let snapshot = null;       // instantané des gains publié par le dashboard
 let milo = null;           // historique Milo (shared/milo.js) : une PART d'OpenRouter
+let mistral = null;        // historique Mistral (shared/mistral.js) : un fournisseur EN PLUS
 let periode = { start: null, end: null };
 
 let depenseChart = null;
@@ -153,6 +155,7 @@ async function authenticateWithPassword(password) {
 
         OPENROUTER_URL = urls.OPENROUTER_USAGE_URL || urls.OPENROUTER_URL || '';
         MILO_URL = urls.MILO_ASSISTANT_URL || '';
+        MISTRAL_URL = urls.MISTRAL_USAGE_URL || '';
 
         // Tout nom commençant par OPENROUTER_EXPORT est traité comme un export
         // CSV. Ajouter une année, ou l'export d'un ancien compte, se fait donc
@@ -305,6 +308,18 @@ async function loadData() {
             }
         }
 
+        // Mistral : usage DIRECT de l'API Mistral (OCR), relevé chaque mois dans sa
+        // console. Contrairement à Milo, il n'est pas dans OpenRouter : il s'ajoute.
+        mistral = null;
+        if (MISTRAL_URL && typeof KPIMistral !== 'undefined') {
+            try {
+                const r = await fetch(MISTRAL_URL, { cache: 'no-store' });
+                if (r.ok) mistral = KPIMistral.lireHistorique(await r.text());
+            } catch (e) {
+                console.warn('Fichier Mistral indisponible :', e);
+            }
+        }
+
         recomposerReleves();
         recompute();
         initPeriodeDefaults();
@@ -327,7 +342,10 @@ async function loadData() {
 
 // Recalcule l'agrégat mensuel à partir de l'état courant.
 function recompute() {
-    agregat = KPICosts.aggregateMonthly({ registre, openRouter, params });
+    agregat = KPICosts.aggregateMonthly({
+        registre, openRouter, params,
+        mistral: mistral ? KPIMistral.eurParMois(mistral) : {},
+    });
 }
 
 // Tous les mois pour lesquels on a soit une dépense, soit un gain.
@@ -477,6 +495,19 @@ function renderCompleteness(depense, gains, start, end) {
         phrases.push('Aucun relevé OpenRouter : l\'inférence n\'est comptée que par les lignes saisies à la main.');
     }
 
+    // Mistral : relevé MENSUEL à la main dans sa console (pas d'API sans plan
+    // Enterprise). On dit jusqu'où il va, et si le dernier mois est partiel.
+    if (mistral && mistral.mois.length) {
+        const dansPeriode = mistral.mois.filter(m => m.mois >= start && m.mois <= end);
+        if (dansPeriode.length) {
+            const partiels = dansPeriode.filter(m => !m.complet);
+            phrases.push('Mistral (usage direct de son API, OCR) relevé dans sa console pour '
+                + listeFr(dansPeriode.map(m => moisLibelle(m.mois)))
+                + (partiels.length ? ' — ' + listeFr(partiels.map(m => moisLibelle(m.mois) + ' jusqu\'au ' + m.au.slice(8, 10) + '/' + m.au.slice(5, 7))) + ' seulement' : '')
+                + '.');
+        }
+    }
+
     const manquantes = ['infra', 'ocr', 'licence']
         .filter(c => !depense.parCategorie[c])
         .map(c => LIBELLES_CATEGORIE[c].toLowerCase());
@@ -503,7 +534,9 @@ function renderHeadline(kpis, depense, gains, jours) {
 
     setText('kpi-depense', eur(depense.totalEur));
     setText('kpi-depense-sub', mesuree
-        ? eur(depense.openRouterEur) + ' OpenRouter · ' + eur(depense.registreEur) + ' saisi'
+        ? eur(depense.openRouterEur) + ' OpenRouter · '
+            + (depense.mistralEur > 0 ? eur(depense.mistralEur) + ' Mistral · ' : '')
+            + eur(depense.registreEur) + ' saisi'
         : 'ni relevé OpenRouter, ni ligne saisie');
 
     setText('kpi-levier', kpis.ratioLevier === null ? '—' : '× ' + nombre(kpis.ratioLevier, 1));
@@ -813,6 +846,7 @@ function renderDepenseChart(start, end) {
     const mois = KPICosts.monthsRange(start, end);
     const openRouterSerie = mois.map(m => (agregat.parMois[m] ? agregat.parMois[m].openRouterEur : 0));
     const registreSerie = mois.map(m => (agregat.parMois[m] ? agregat.parMois[m].registreEur : 0));
+    const mistralSerie = mois.map(m => (agregat.parMois[m] ? (agregat.parMois[m].mistralEur || 0) : 0));
 
     if (depenseChart) depenseChart.destroy();
     depenseChart = new Chart(canvas, {
@@ -824,6 +858,11 @@ function renderDepenseChart(start, end) {
                     label: 'Inférence (OpenRouter)',
                     data: openRouterSerie,
                     backgroundColor: 'rgba(99, 102, 241, 0.85)',
+                },
+                {
+                    label: 'Mistral (console)',
+                    data: mistralSerie,
+                    backgroundColor: 'rgba(251, 146, 60, 0.85)',
                 },
                 {
                     label: 'Saisie manuelle',

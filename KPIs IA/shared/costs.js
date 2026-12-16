@@ -729,10 +729,16 @@ const KPICosts = (function () {
     // signalée (jamais silencieusement). Le registre fait foi pour tout le
     // hors-inférence, et pour l'inférence des mois que l'API ne couvre pas
     // (antérieurs à la mise en route du job, irrécupérables par API).
+    //
+    // o.mistral : { 'AAAA-MM': { eur } }, relevé de la console Mistral (usage
+    // direct de l'API Mistral, en euros). Même règle : sur un mois qu'il couvre,
+    // une ligne de registre dont le fournisseur est Mistral est exclue et signalée.
     function aggregateMonthly(options) {
         const o = options || {};
         const params = normalizeParams(o.params);
         const registre = o.registre || [];
+        const mistral = o.mistral || {};
+        const moisMistral = new Set(Object.keys(mistral).filter(isValidMonth));
         const or = o.openRouter || {};
         const usdParMois = or.usdParMois || {};
         const moisCouverts = new Set(Object.keys(usdParMois));
@@ -744,6 +750,7 @@ const KPICosts = (function () {
                     mois: m,
                     openRouterEur: 0,
                     registreEur: 0,
+                    mistralEur: 0,
                     totalEur: 0,
                     fixeEur: 0,
                     variableEur: 0,
@@ -764,9 +771,29 @@ const KPICosts = (function () {
             e.parFournisseur.OpenRouter = (e.parFournisseur.OpenRouter || 0) + eur;
         });
 
+        moisMistral.forEach((m) => {
+            const eur = Number(mistral[m] && mistral[m].eur) || 0;
+            const e = ensure(m);
+            e.mistralEur += eur;
+            e.variableEur += eur;
+            e.parCategorie.ocr = (e.parCategorie.ocr || 0) + eur;
+            e.parFournisseur.Mistral = (e.parFournisseur.Mistral || 0) + eur;
+        });
+
         registre.forEach((l) => {
             if (!isValidMonth(l.mois)) return;
             const e = ensure(l.mois);
+            if (moisMistral.has(l.mois) && /mistral/i.test(String(l.fournisseur || ''))) {
+                e.lignesIgnorees.push({
+                    id: l.id,
+                    mois: l.mois,
+                    fournisseur: l.fournisseur,
+                    montant: l.montant,
+                    devise: l.devise,
+                    motif: 'remplacé par le relevé de la console Mistral',
+                });
+                return;
+            }
             if (l.categorie === 'inference' && moisCouverts.has(l.mois)) {
                 e.lignesIgnorees.push({
                     id: l.id,
@@ -788,12 +815,13 @@ const KPICosts = (function () {
         });
 
         Object.keys(parMois).forEach((m) => {
-            parMois[m].totalEur = parMois[m].openRouterEur + parMois[m].registreEur;
+            parMois[m].totalEur = parMois[m].openRouterEur + parMois[m].registreEur + parMois[m].mistralEur;
         });
 
         return {
             parMois,
             moisCouvertsOpenRouter: Array.from(moisCouverts).sort(),
+            moisCouvertsMistral: Array.from(moisMistral).sort(),
             moisPartielOpenRouter: or.moisPartiel || null,
         };
     }
@@ -804,6 +832,7 @@ const KPICosts = (function () {
             totalEur: 0,
             openRouterEur: 0,
             registreEur: 0,
+            mistralEur: 0,
             fixeEur: 0,
             variableEur: 0,
             parCategorie: {},
@@ -818,6 +847,7 @@ const KPICosts = (function () {
             res.totalEur += e.totalEur;
             res.openRouterEur += e.openRouterEur;
             res.registreEur += e.registreEur;
+            res.mistralEur += e.mistralEur || 0;
             res.fixeEur += e.fixeEur;
             res.variableEur += e.variableEur;
             Object.keys(e.parCategorie).forEach((k) => {

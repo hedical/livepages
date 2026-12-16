@@ -370,7 +370,50 @@ construction.
 > (`robocopy /MIR` emporterait sinon tout fichier posé dans le dossier, et la
 > cible du déploiement est un repo **public**).
 
-#### Câblage n8n à réaliser (hors repo)
+#### Relevé quotidien OpenRouter (en service depuis le 16/12/2026)
+
+Workflow n8n « KPIs IA — Relevé quotidien OpenRouter » (`zAZdI8qCg8Mxyv2x`), chaque nuit à
+1 h 05 (Paris) : `GET /api/v1/keys?include_disabled=true` avec la clé **Management**
+(credential Header Auth « OpenRouter Managment (KPIs IA) », jamais dans le repo), un relevé
+`{ ts, keyName: "or:<hash>", nom, usageCumule }` par clé, **ajouté** à
+`DataFromMetabase/openrouter_usage.json` (jamais d'écrasement ; seul un fichier absent autorise
+à repartir de zéro), signé par ROI Global sous `OPENROUTER_USAGE_URL`. `keyName` = hash de la
+clé, stable si elle est renommée.
+
+**Raccord avec l'export CSV** : l'export (`OPENROUTER_EXPORT_2026`) est **figé** au
+16/12/2026 15:46 UTC ; le premier relevé (référence, non compté) date du 16/12/2026 15:57 UTC.
+Les 11 minutes entre les deux ne sont comptées nulle part. Le webhook de dépôt
+`kpis-ia-openrouter-export` (`QO1sT1gDIkFNnO8B`) refuse désormais tout export qui dépasse le
+16/12/2026 : un export plus long compterait deux fois la dépense commune.
+
+Constat qui a mené ici (16/12/2026) : le relevé quotidien n'avait jamais été construit, et
+Pilotage IA s'arrêtait au dernier export manuel (25/08). L'export a été rafraîchi
+(Activity → Explore → Daily, depuis le 14/04/2026) avant le premier relevé.
+
+#### Mistral : relevé mensuel de la console (depuis le 16/12/2026)
+
+Usage **direct** de l'API Mistral (OCR aujourd'hui) — les modèles Mistral appelés via
+OpenRouter sont déjà dans la dépense OpenRouter. Pas d'API de coût sans clé Admin, réservée
+aux plans **Enterprise** : le coût se relève chaque mois dans la console.
+
+1. Ouvrir la vue Coûts sur le mois, bornes à minuit heure de Paris exprimées en UTC, par ex. :
+   `https://admin.mistral.ai/organization/usage?view=costs&from=2026-11-30T23:00:00.000Z&to=2026-12-31T23:00:00.000Z`
+   (l'export CSV de la console ne donne que des pages, jamais des euros).
+2. Copier le texte de la page **avec la ligne `URL: …`** (elle donne la période) dans un
+   fichier hors du repo, puis `node tools/mistral-releve.js "<texte>.txt"` → `mistral_releve.json`
+   (refuse une période à cheval sur deux mois et un détail qui ne rejoint pas le total).
+3. Dépôt sur « KPIs IA — Dépôt Mistral » (`nxkxNJmPklcChdHo`, webhook POST `kpis-ia-mistral`,
+   en-tête `x-kpis-token`, jeton dans le nœud « Contrôler le relevé ») :
+   `curl -X POST -H "x-kpis-token: <jeton>" -F "file=@mistral_releve.json;filename=mistral_releve.json" https://databuildr.app.n8n.cloud/webhook/kpis-ia-mistral`
+4. Fusion dans `DataFromMetabase/mistral_usage.json` (un mois complet l'emporte sur un
+   partiel), signé `MISTRAL_USAGE_URL`. Pilotage IA l'ajoute comme fournisseur « Mistral »
+   (catégorie OCR) et **écarte** toute ligne de registre dont le fournisseur est Mistral sur
+   un mois relevé, en le signalant.
+
+Relever le mois écoulé dans les premiers jours du mois suivant ; un relevé en cours de mois
+est accepté (partiel) et sera remplacé par le relevé complet.
+
+#### Câblage n8n (réalisé le 16/12/2026, voir ci-dessus)
 
 1. **Cron quotidien** → `GET https://openrouter.ai/api/v1/keys`, en-tête
    `Authorization: Bearer <Management key>` stockée en **credential n8n**.
