@@ -68,6 +68,10 @@ Les données sont récupérées depuis un bucket Supabase et filtrent automatiqu
 - `analyse-cctp.html` / `analyse-cctp.js` : Page « Analyse CCTP vs Référentiel » (card Metabase 160)
 - `tools/n8n-cctp-analyztech.js` : Code du nœud n8n « CCTP AnalyzTech » qui écrit `analyse_cctp_at.json` (analyses CCTP lancées dans AnalyzTech, testé par `tests/cctp-at.test.js`)
 - `tools/csv-to-autocontact-sps.js` : Convertit un export CSV du backoffice BTP Force en `autocontact_sps.json` (fichier Supabase de la brique SPS)
+- `milo-assistant.html` / `milo-assistant.js` : Page « Milo · Assistant » (relevés de la console Milo, spécialité Assistant)
+- `shared/milo.js` : Lecture du tableau de bord de la console Milo, fusion des relevés, agrégats (namespace `KPIMilo`)
+- `tools/milo-releve.js` : Convertit le texte du tableau de bord Milo en `milo_releve.json` à déposer
+- `tools/n8n-milo-depot.js` : Génère le code du nœud n8n « Fusionner le relevé » (dépôt Milo)
 - `shared/utils.js` : Module partagé (parsing CSV/JSON, dates, prédicats métier, constantes)
 - `shared/costs.js` : Module de calcul économique (registre, relevés OpenRouter, KPIs, projection)
 - `shared/last-update.js` : Date de dernière mise à jour des données sous le titre de chaque page (namespace `KPILastUpdate`, voir « Date de mise à jour des données »)
@@ -518,6 +522,36 @@ code que les agences CT (`NACT`), comme pour les briques chat/expert SPS.
 Au passage : `initializeFeatureCards` ne cherchait qu’un id `<carte>-count`. Les deux tuiles
 Auto Contacts affichent des « utilisations » (`<carte>-ops`) : elles n’étaient rattachées à aucun
 élément et échappaient donc au filtre filiale. Un repli sur `-ops` les y soumet comme les autres.
+
+### Milo · Assistant (`milo-assistant.html`)
+
+Usage de l'assistant Milo, spécialité « Assistant » : échanges, erreurs, tâches programmées,
+note, temps de réponse et coût du modèle, jour par jour. **Agrégats seulement** : la console ne
+donne aucun échange nominatif exploitable ici, donc Milo n'entre **pas** dans le catalogue des
+modules (ni note d'adoption, ni taux par agence). Tuile « Milo · Assistant » sur l'index.
+
+La console (`milo-console.groupe-btp-consultants.fr`) est rendue côté serveur derrière le SSO,
+sans export ni API : on en relève le **texte**, et elle ne montre que 30 jours glissants.
+L'historique se construit donc relevé après relevé :
+
+1. Console Milo → Tableau de bord → Spécialité « Assistant » → Afficher ; copier tout le texte
+   de la page dans un fichier **hors du repo** (il porte le nom de la personne connectée).
+2. `node tools/milo-releve.js "<texte>.txt" --le <instant ISO du relevé>` → `milo_releve.json`
+   (contrôle : la somme des jours doit rejoindre la carte « échanges »).
+3. Dépôt sur le workflow n8n « KPIs IA — Dépôt Milo Assistant » (webhook POST `kpis-ia-milo`,
+   en-tête `x-kpis-token`, jeton lisible dans le nœud « Contrôler le relevé ») :
+   `curl -X POST -H "x-kpis-token: <jeton>" -F "file=@milo_releve.json;filename=milo_releve.json" https://databuildr.app.n8n.cloud/webhook/kpis-ia-milo`
+4. Le workflow fusionne le relevé dans `DataFromMetabase/milo_assistant.json`
+   (`KPIMilo.mergeHistorique`, recopiée dans le nœud par `tools/n8n-milo-depot.js`), signé par
+   « ROI Global » sous `MILO_ASSISTANT_URL`.
+
+Règle de fusion : le premier et le dernier jour d'une fenêtre sont **partiels** ; un jour
+complet l'emporte toujours sur un partiel, et à statut égal le relevé le plus récent gagne.
+Relever au moins une fois toutes les 4 semaines pour ne pas laisser de trou.
+
+**Coût** : la colonne « Milo » du tableau des coûts couvre toutes les spécialités visibles
+(l'Assistant en fait ~97 %) et elle est **déjà facturée par OpenRouter**. Pilotage IA l'affiche
+comme une part de l'inférence OpenRouter (« Dont Milo »), jamais comme un coût en plus.
 
 ### Analyse CCTP vs Référentiel (`analyse-cctp.html`)
 

@@ -8,6 +8,7 @@ let AUTOCONTACT_URL = '';
 // l'accès API au backoffice BTP Force n'est pas ouvert (cf. README).
 let AUTOCONTACT_SPS_URL = '';
 let AMBASSADEURS_URL = ''; // ambassadeurs.json déposé à la main dans le bucket (tag ambassadeurs)
+let MILO_ASSISTANT_URL = ''; // milo_assistant.json (relevés de la console Milo, workflow n8n « KPIs IA — Dépôt Milo Assistant »)
 let CLAUDE_KPIS_URL = ''; // claude_kpis.json (exports console Claude, workflow n8n « KPIs IA — Dépôt exports Claude »)
 let COMPARATEUR_URL = '';
 let NF_HABITAT_URL = '';
@@ -1719,6 +1720,8 @@ async function authenticateWithPassword(password) {
             if (ambassadeursMatch) AMBASSADEURS_URL = ambassadeursMatch[1];
             const claudeKpisMatch = urlRegex('CLAUDE_KPIS_URL');
             if (claudeKpisMatch) CLAUDE_KPIS_URL = claudeKpisMatch[1];
+            const miloMatch = urlRegex('MILO_ASSISTANT_URL');
+            if (miloMatch) MILO_ASSISTANT_URL = miloMatch[1];
             const cctpRictMatch = urlRegex('ANALYSE_CCTP_RICT_URL');
             if (cctpRictMatch) CCTP_RICT_URL = cctpRictMatch[1];
             const cctpAtMatch = urlRegex('ANALYSE_CCTP_AT_URL');
@@ -2399,6 +2402,17 @@ async function loadData() {
             }
         }
 
+        // Tuile Milo · Assistant — optionnelle, agrégats seulement (hors catalogue :
+        // pas d'échange nominatif). Détail sur milo-assistant.html.
+        if (MILO_ASSISTANT_URL && typeof KPIMilo !== 'undefined') {
+            try {
+                const r = await fetch(MILO_ASSISTANT_URL, { cache: 'no-store' });
+                if (r.ok) renderMiloBrick(KPIMilo.lireHistorique(await r.text()));
+            } catch (e) {
+                console.warn('Error loading Milo:', e);
+            }
+        }
+
         // Ambassadeurs IA (tag de la popup Utilisateurs) — optionnel.
         if (AMBASSADEURS_URL) {
             try {
@@ -2540,6 +2554,21 @@ function renderClaudeBrick(kpis) {
     set('claude-sieges', m && m.sieges);
     set('claude-artefacts', m && m.artefacts);
     set('claude-skills', s && s.invocations);
+}
+
+// Tuile « Milo · Assistant » : 30 derniers jours relevés (shared/milo.js).
+function renderMiloBrick(h) {
+    if (!h || !h.jours.length) return;
+    const au = h.jours[h.jours.length - 1].jour;
+    const d = new Date(au + 'T12:00:00Z');
+    d.setUTCDate(d.getUTCDate() - 29);
+    const t = KPIMilo.totaux(h, d.toISOString().slice(0, 10), au);
+    const syn = (h.releves[h.releves.length - 1] || {}).synthese || {};
+    const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+    set('milo-echanges', t.echanges.toLocaleString('fr-FR'));
+    set('milo-note', syn.noteMoyenne != null ? syn.noteMoyenne.toLocaleString('fr-FR') + ' / 5' : '—');
+    set('milo-taches', t.taches.toLocaleString('fr-FR'));
+    set('milo-cout', Math.round(t.coutMiloUsd).toLocaleString('fr-FR') + ' $');
 }
 
 /**

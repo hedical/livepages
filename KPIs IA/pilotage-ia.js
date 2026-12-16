@@ -33,6 +33,7 @@
 const WEBHOOK_URL = KPI.WEBHOOK_URL;
 let OPENROUTER_URL = '';   // fichier de relevés JSON du job n8n
 let EXPORT_URLS = [];      // exports CSV du bucket : [{ nom, url }]
+let MILO_URL = '';         // milo_assistant.json : relevés de la console Milo
 
 // ==================== STATE ====================
 let releves = [];          // relevés normalisés, toutes sources confondues
@@ -46,6 +47,7 @@ let registre = [];         // lignes saisies
 let params = null;         // paramètres macro
 let agregat = null;        // résultat de aggregateMonthly
 let snapshot = null;       // instantané des gains publié par le dashboard
+let milo = null;           // historique Milo (shared/milo.js) : une PART d'OpenRouter
 let periode = { start: null, end: null };
 
 let depenseChart = null;
@@ -150,6 +152,7 @@ async function authenticateWithPassword(password) {
         const urls = KPI.parseUrlsResponse(await response.text());
 
         OPENROUTER_URL = urls.OPENROUTER_USAGE_URL || urls.OPENROUTER_URL || '';
+        MILO_URL = urls.MILO_ASSISTANT_URL || '';
 
         // Tout nom commençant par OPENROUTER_EXPORT est traité comme un export
         // CSV. Ajouter une année, ou l'export d'un ancien compte, se fait donc
@@ -289,6 +292,19 @@ async function loadData() {
             }
         }
 
+        // Milo : coût relevé dans sa console, DÉJÀ facturé par OpenRouter. Il
+        // n'entre jamais dans l'agrégat (ce serait le compter deux fois) : il
+        // sert seulement à dire quelle part de l'inférence lui revient.
+        milo = null;
+        if (MILO_URL && typeof KPIMilo !== 'undefined') {
+            try {
+                const r = await fetch(MILO_URL, { cache: 'no-store' });
+                if (r.ok) milo = KPIMilo.lireHistorique(await r.text());
+            } catch (e) {
+                console.warn('Fichier Milo indisponible :', e);
+            }
+        }
+
         recomposerReleves();
         recompute();
         initPeriodeDefaults();
@@ -359,6 +375,7 @@ function render() {
     renderBudget(depense);
     renderParCollaborateur(kpis, gains);
     renderStructure(depense, start, end);
+    renderMiloPart(depense, start, end);
     renderIgnorees(depense);
     renderRegistre();
     renderHistorique();
@@ -670,6 +687,30 @@ function renderStructure(depense, start, end) {
                 ? ' — fournisseur unique sur la période.'
                 : ' sur ' + fournisseurs.length + ' fournisseurs.'));
     }
+}
+
+// Part de Milo dans l'inférence OpenRouter de la période. Le coût Milo est
+// relevé jour par jour dans sa console ; les mois qu'aucun relevé ne couvre
+// entièrement sont signalés, pour ne pas lire une part partielle comme totale.
+function renderMiloPart(depense, start, end) {
+    const el = document.getElementById('milo-part');
+    if (!el) return;
+    if (!milo) { el.classList.add('hidden'); return; }
+    const parMois = KPIMilo.coutParMois(milo);
+    const mois = KPICosts.monthsRange(start, end).filter(m => parMois[m]);
+    if (!mois.length) { el.classList.add('hidden'); return; }
+    const usd = mois.reduce((s, m) => s + parMois[m].usd, 0);
+    const miloEur = usd * (params && params.tauxUsdEur ? params.tauxUsdEur : 0.92);
+    const incomplets = mois.filter(m => parMois[m].jours < new Date(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 0).getDate());
+    const part = depense.openRouterEur > 0 ? ' — ' + pct((miloEur / depense.openRouterEur) * 100, 0) + ' de l\'inférence OpenRouter' : '';
+    el.innerHTML = '';
+    const b = document.createElement('strong');
+    b.className = 'text-ink font-medium';
+    b.textContent = eur(miloEur);
+    el.append('Dont Milo : ', b, part + ', déjà compris dans OpenRouter (console Milo, '
+        + listeFr(mois.map(moisLibelle)) + ').'
+        + (incomplets.length ? ' Relevés incomplets pour ' + listeFr(incomplets.map(moisLibelle)) + ' : part sous-estimée.' : ''));
+    el.classList.remove('hidden');
 }
 
 function renderRepartition(containerId, mapping, total, libelle) {
